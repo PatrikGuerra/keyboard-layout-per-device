@@ -65,7 +65,8 @@ impl Config {
 mod tests {
     use super::*;
 
-    const DEV: &str = r"\\?\HID#VID_046D&PID_C31C#7&2a3f&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+    const DEV: &str =
+        r"\\?\HID#VID_046D&PID_C31C#7&2a3f&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
 
     #[test]
     fn parses_pairs_and_ignores_noise() {
