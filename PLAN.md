@@ -69,12 +69,13 @@ Arquivo `layouts.ini`, ao lado do `.exe`:
 
 ```ini
 # nome do teclado = layout (KLID de 8 dígitos)
-[keyboards]
-\\?\HID#VID_046D&PID_C31C#... = 00010416   ; ABNT2
-\\?\HID#VID_04D9&PID_0169#... = 00000409   ; US
+# 00010416 = ABNT2, 00000409 = US
+\\?\HID#VID_046D&PID_C31C#7&2a3f&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} = 00010416
+\\?\HID#VID_04D9&PID_0169#7&1c8d&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} = 00000409
 ```
 
 - `00010416` é o ABNT2 (pt-BR). `00000409` é o US.
+- Linhas que começam com `#`, `;` ou `[` são ignoradas. Comentário no fim da linha não existe.
 - Teclado sem entrada no arquivo: o programa não troca nada e fica quieto.
 
 ### Aprender um teclado (sem janela na tela)

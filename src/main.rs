@@ -11,39 +11,60 @@ use std::io::Write;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::time::SystemTime;
 
-use config::Config;
+use config::{klid_from_simple_hkl, Config};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, LoadKeyboardLayoutW};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutNameW, LoadKeyboardLayoutW, HKL,
+};
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, RegisterRawInputDevices, HRAWINPUT, RAWINPUTDEVICE,
     RAWINPUTHEADER, RIDEV_INPUTSINK, RIDI_DEVICENAME, RID_HEADER,
 };
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
     GetWindowThreadProcessId, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_STRING, MSG,
-    SM_REMOTESESSION, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_INPUT,
-    WM_INPUTLANGCHANGEREQUEST, WM_RBUTTONUP, WNDCLASSW,
+    SetForegroundWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_CHECKED,
+    MF_SEPARATOR, MF_STRING, MSG, SM_REMOTESESSION, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WM_APP,
+    WM_COMMAND, WM_DESTROY, WM_INPUT, WM_INPUTLANGCHANGEREQUEST, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
-const ID_EXIT: usize = 1;
+const ID_LEARN: usize = 1;
+const ID_CONFIG: usize = 2;
+const ID_STARTUP: usize = 3;
+const ID_EXIT: usize = 4;
 const TRAY_ID: u32 = 1;
+const TIP: &str = "Keyboard Layout Per Device";
+const TIP_LEARN: &str = "Switch the layout, then press a key on the keyboard to learn";
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_VALUE: &str = "KeyboardLayoutPerDevice";
 
 struct State {
+    hwnd: usize,
     cfg: Config,
+    cfg_path: PathBuf,
+    cfg_mtime: Option<SystemTime>,
     /// Raw input device handle -> device path.
     names: HashMap<usize, String>,
     /// KLID -> loaded keyboard layout handle (0 = not installed).
     hkls: HashMap<String, usize>,
     /// Device that sent the last key; layout is only touched when this changes.
     last_device: usize,
+    learning: bool,
+    /// Window that had focus when the tray menu opened; its layout is what gets learned.
+    learn_target: usize,
     debug_log: Option<PathBuf>,
 }
 
@@ -55,11 +76,8 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-fn exe_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .unwrap_or_default()
+fn mtime(path: &PathBuf) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 fn log(s: &State, msg: &str) {
@@ -71,6 +89,21 @@ fn log(s: &State, msg: &str) {
         {
             let _ = writeln!(f, "{msg}");
         }
+    }
+}
+
+/// Re-reads `layouts.ini` when it changed on disk (e.g. edited by hand).
+fn reload_if_changed(s: &mut State) {
+    let m = mtime(&s.cfg_path);
+    if m != s.cfg_mtime {
+        s.cfg = Config::parse(&std::fs::read_to_string(&s.cfg_path).unwrap_or_default());
+        s.cfg_mtime = m;
+    }
+}
+
+fn save(s: &mut State) {
+    if std::fs::write(&s.cfg_path, s.cfg.render()).is_ok() {
+        s.cfg_mtime = mtime(&s.cfg_path);
     }
 }
 
@@ -104,6 +137,38 @@ unsafe fn apply_layout(s: &mut State, klid: &str) {
     }
 }
 
+/// KLID (8 hex digits) of a layout handle.
+unsafe fn hkl_to_klid(hkl: HKL) -> Option<String> {
+    if let Some(k) = klid_from_simple_hkl(hkl as usize as u32) {
+        return Some(k);
+    }
+    // Layouts like ABNT2 have no simple mapping: ask Windows through this thread.
+    let prev = GetKeyboardLayout(0);
+    if ActivateKeyboardLayout(hkl, 0).is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 9];
+    let ok = GetKeyboardLayoutNameW(buf.as_mut_ptr());
+    ActivateKeyboardLayout(prev, 0);
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..8]))
+}
+
+unsafe fn learn(s: &mut State, name: &str) {
+    s.learning = false;
+    set_tip(s.hwnd as HWND, TIP);
+    let target = s.learn_target as HWND;
+    let thread = GetWindowThreadProcessId(target, null_mut());
+    let klid = hkl_to_klid(GetKeyboardLayout(thread));
+    log(s, &format!("learn {name} -> {klid:?}"));
+    if let Some(klid) = klid {
+        if s.cfg.set(name, &klid) {
+            save(s);
+        }
+    } else {
+        set_tip(s.hwnd as HWND, "Could not read the layout of that window");
+    }
+}
+
 unsafe fn on_input(lparam: LPARAM) {
     let mut header: RAWINPUTHEADER = zeroed();
     let mut size = size_of::<RAWINPUTHEADER>() as u32;
@@ -121,10 +186,9 @@ unsafe fn on_input(lparam: LPARAM) {
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(s) = guard.as_mut() else { return };
-        if device == s.last_device {
+        if !s.learning && device == s.last_device {
             return;
         }
-        s.last_device = device;
         // In an RDP session the layout follows the remote client: never touch it.
         if GetSystemMetrics(SM_REMOTESESSION) != 0 {
             return;
@@ -134,6 +198,13 @@ unsafe fn on_input(lparam: LPARAM) {
             .entry(device)
             .or_insert_with(|| device_name(header.hDevice))
             .clone();
+        if s.learning {
+            learn(s, &name);
+            s.last_device = device;
+            return;
+        }
+        s.last_device = device;
+        reload_if_changed(s);
         let klid = s.cfg.get(&name).map(str::to_string);
         log(s, &format!("device {name} -> {klid:?}"));
         if let Some(klid) = klid {
@@ -150,30 +221,146 @@ unsafe fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     nid
 }
 
+fn fill_tip(nid: &mut NOTIFYICONDATAW, text: &str) {
+    // szTip holds 128 UTF-16 units including the final 0 that zeroed() already put there.
+    for (dst, src) in nid.szTip.iter_mut().take(127).zip(text.encode_utf16()) {
+        *dst = src;
+    }
+}
+
 unsafe fn add_tray(hwnd: HWND) {
     let mut nid = tray_data(hwnd);
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
-    for (dst, src) in nid.szTip.iter_mut().zip(wide("Keyboard Layout Per Device")) {
-        *dst = src;
-    }
+    fill_tip(&mut nid, TIP);
     Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+unsafe fn set_tip(hwnd: HWND, text: &str) {
+    let mut nid = tray_data(hwnd);
+    nid.uFlags = NIF_TIP;
+    fill_tip(&mut nid, text);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 unsafe fn remove_tray(hwnd: HWND) {
     Shell_NotifyIconW(NIM_DELETE, &tray_data(hwnd));
 }
 
+unsafe fn open_run_key(access: u32) -> Option<HKEY> {
+    let mut key: HKEY = null_mut();
+    (RegOpenKeyExW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), 0, access, &mut key) == 0)
+        .then_some(key)
+}
+
+unsafe fn startup_enabled() -> bool {
+    let Some(key) = open_run_key(KEY_QUERY_VALUE) else {
+        return false;
+    };
+    let r = RegQueryValueExW(
+        key,
+        wide(RUN_VALUE).as_ptr(),
+        null(),
+        null_mut(),
+        null_mut(),
+        null_mut(),
+    );
+    RegCloseKey(key);
+    r == 0
+}
+
+unsafe fn set_startup(on: bool) {
+    let Some(key) = open_run_key(KEY_SET_VALUE) else {
+        return;
+    };
+    if on {
+        if let Ok(exe) = std::env::current_exe() {
+            let value = wide(&format!("\"{}\"", exe.display()));
+            RegSetValueExW(
+                key,
+                wide(RUN_VALUE).as_ptr(),
+                0,
+                REG_SZ,
+                value.as_ptr().cast(),
+                (value.len() * 2) as u32,
+            );
+        }
+    } else {
+        RegDeleteValueW(key, wide(RUN_VALUE).as_ptr());
+    }
+    RegCloseKey(key);
+}
+
 unsafe fn show_menu(hwnd: HWND) {
+    // Copy what we need out of STATE: the menu below runs a modal loop that can
+    // deliver WM_INPUT, which borrows STATE again.
+    let learning = STATE.with(|c| {
+        let mut g = c.borrow_mut();
+        let s = g.as_mut()?;
+        s.learn_target = GetForegroundWindow() as usize;
+        Some(s.learning)
+    });
+    let learning = learning.unwrap_or(false);
+
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
+    let flag = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
     let menu = CreatePopupMenu();
+    AppendMenuW(
+        menu,
+        flag(learning),
+        ID_LEARN,
+        wide("Learn next keyboard").as_ptr(),
+    );
+    AppendMenuW(menu, MF_STRING, ID_CONFIG, wide("Open layouts.ini").as_ptr());
+    AppendMenuW(
+        menu,
+        flag(startup_enabled()),
+        ID_STARTUP,
+        wide("Start with Windows").as_ptr(),
+    );
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_EXIT, wide("Exit").as_ptr());
     // Required so the menu closes when the user clicks elsewhere.
     SetForegroundWindow(hwnd);
     TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
     DestroyMenu(menu);
+}
+
+unsafe fn on_command(hwnd: HWND, id: usize) {
+    match id {
+        ID_LEARN => {
+            STATE.with(|c| {
+                if let Some(s) = c.borrow_mut().as_mut() {
+                    s.learning = !s.learning;
+                    set_tip(hwnd, if s.learning { TIP_LEARN } else { TIP });
+                }
+            });
+        }
+        ID_CONFIG => {
+            let path = STATE.with(|c| c.borrow().as_ref().map(|s| s.cfg_path.clone()));
+            if let Some(path) = path {
+                if !path.exists() {
+                    let _ = std::fs::write(&path, Config::default().render());
+                }
+                let file = wide(&path.to_string_lossy());
+                ShellExecuteW(
+                    null_mut(),
+                    wide("open").as_ptr(),
+                    file.as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+        }
+        ID_STARTUP => set_startup(!startup_enabled()),
+        ID_EXIT => {
+            DestroyWindow(hwnd);
+        }
+        _ => {}
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -187,8 +374,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             show_menu(hwnd);
             0
         }
-        WM_COMMAND if (wp & 0xFFFF) == ID_EXIT => {
-            DestroyWindow(hwnd);
+        WM_COMMAND => {
+            on_command(hwnd, wp & 0xFFFF);
             0
         }
         WM_DESTROY => {
@@ -201,18 +388,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 fn main() {
-    let dir = exe_dir();
-    let cfg = std::fs::read_to_string(dir.join("layouts.ini")).unwrap_or_default();
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_default();
+    let cfg_path = dir.join("layouts.ini");
     let debug = std::env::args().any(|a| a == "--debug");
-    STATE.with(|cell| {
-        *cell.borrow_mut() = Some(State {
-            cfg: Config::parse(&cfg),
-            names: HashMap::new(),
-            hkls: HashMap::new(),
-            last_device: 0,
-            debug_log: debug.then(|| dir.join("debug.log")),
-        });
-    });
 
     unsafe {
         let hinst = GetModuleHandleW(null());
@@ -244,6 +425,21 @@ fn main() {
         if hwnd.is_null() {
             return;
         }
+
+        STATE.with(|cell| {
+            *cell.borrow_mut() = Some(State {
+                hwnd: hwnd as usize,
+                cfg: Config::parse(&std::fs::read_to_string(&cfg_path).unwrap_or_default()),
+                cfg_mtime: mtime(&cfg_path),
+                cfg_path,
+                names: HashMap::new(),
+                hkls: HashMap::new(),
+                last_device: 0,
+                learning: false,
+                learn_target: 0,
+                debug_log: debug.then(|| dir.join("debug.log")),
+            });
+        });
 
         // Usage page 1 / usage 6 = keyboards. INPUTSINK: receive keys while not focused.
         let rid = RAWINPUTDEVICE {
