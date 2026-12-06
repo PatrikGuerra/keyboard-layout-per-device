@@ -97,7 +97,10 @@ mod tests {
 
     #[test]
     fn simple_hkl_to_klid() {
-        assert_eq!(klid_from_simple_hkl(0x0409_0409).as_deref(), Some("00000409"));
+        assert_eq!(
+            klid_from_simple_hkl(0x0409_0409).as_deref(),
+            Some("00000409")
+        );
         assert_eq!(klid_from_simple_hkl(0xF013_0416), None);
     }
 

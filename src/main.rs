@@ -250,7 +250,13 @@ unsafe fn remove_tray(hwnd: HWND) {
 
 unsafe fn open_run_key(access: u32) -> Option<HKEY> {
     let mut key: HKEY = null_mut();
-    (RegOpenKeyExW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), 0, access, &mut key) == 0)
+    (RegOpenKeyExW(
+        HKEY_CURRENT_USER,
+        wide(RUN_KEY).as_ptr(),
+        0,
+        access,
+        &mut key,
+    ) == 0)
         .then_some(key)
 }
 
@@ -305,7 +311,13 @@ unsafe fn show_menu(hwnd: HWND) {
 
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
-    let flag = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
+    let flag = |on: bool| {
+        if on {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        }
+    };
     let menu = CreatePopupMenu();
     AppendMenuW(
         menu,
@@ -313,7 +325,12 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_LEARN,
         wide("Learn next keyboard").as_ptr(),
     );
-    AppendMenuW(menu, MF_STRING, ID_CONFIG, wide("Open layouts.ini").as_ptr());
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        ID_CONFIG,
+        wide("Open layouts.ini").as_ptr(),
+    );
     AppendMenuW(
         menu,
         flag(startup_enabled()),
