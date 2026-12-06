@@ -1,8 +1,5 @@
 //! `layouts.ini`: one `device path = KLID` pair per line. Pure code, no Windows calls.
 
-// `set` and `render` are used from the tray menu in the next phase.
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 
 const HEADER: &str = "# keyboard device path = layout KLID (8 hex digits)\n\
@@ -17,6 +14,13 @@ pub struct Config {
 pub fn normalize_klid(s: &str) -> Option<String> {
     let t = s.trim();
     (t.len() == 8 && t.chars().all(|c| c.is_ascii_hexdigit())).then(|| t.to_ascii_uppercase())
+}
+
+/// KLID for a layout whose HKL has the same language in both halves (e.g. US = 0x04090409).
+/// Layouts with a special layout id (e.g. ABNT2) return None: the caller must ask Windows.
+pub fn klid_from_simple_hkl(hkl: u32) -> Option<String> {
+    let (hi, lo) = ((hkl >> 16) as u16, hkl as u16);
+    (hi == lo).then(|| format!("0000{lo:04X}"))
 }
 
 impl Config {
@@ -89,6 +93,15 @@ mod tests {
         assert!(!cfg.set(DEV, "ABNT2"));
         assert!(!cfg.set(DEV, "0001041"));
         assert!(cfg.get(DEV).is_none());
+    }
+
+    #[test]
+    fn simple_hkl_to_klid() {
+        assert_eq!(
+            klid_from_simple_hkl(0x0409_0409).as_deref(),
+            Some("00000409")
+        );
+        assert_eq!(klid_from_simple_hkl(0xF013_0416), None);
     }
 
     #[test]

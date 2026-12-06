@@ -15,11 +15,18 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release
-      - name: Show size
+      - name: Show size and memory
         shell: pwsh
         run: |
-          $f = Get-Item target/release/keyboard-layout-per-device.exe
+          $exe = "target/release/keyboard-layout-per-device.exe"
+          $f = Get-Item $exe
           "exe size: {0:N0} bytes" -f $f.Length | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 3
+          if ($p.HasExited) { "exe exited early, code $($p.ExitCode)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY; exit 1 }
+          $p.Refresh()
+          "private memory: {0:N0} KB, working set: {1:N0} KB" -f ($p.PrivateMemorySize64/1KB), ($p.WorkingSet64/1KB) | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          $p.Kill()
       - uses: actions/upload-artifact@v4
         with:
           name: keyboard-layout-per-device
