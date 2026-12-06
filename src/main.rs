@@ -191,7 +191,9 @@ unsafe fn on_input(lparam: LPARAM) {
             return;
         }
         // In an RDP session the layout follows the remote client: never touch it.
+        // Forget the last keyboard so the first key after the session re-applies the layout.
         if GetSystemMetrics(SM_REMOTESESSION) != 0 {
+            s.last_device = 0;
             return;
         }
         let name = s
