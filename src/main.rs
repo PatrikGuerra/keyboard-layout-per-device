@@ -14,6 +14,7 @@ use std::ptr::{null, null_mut};
 use std::time::SystemTime;
 
 use config::{klid_from_simple_hkl, Config};
+use windows_sys::core::PCWSTR;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
@@ -35,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
     GetWindowThreadProcessId, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_CHECKED,
+    SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, MF_CHECKED,
     MF_SEPARATOR, MF_STRING, MSG, SM_REMOTESESSION, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WM_APP,
     WM_COMMAND, WM_DESTROY, WM_INPUT, WM_INPUTLANGCHANGEREQUEST, WM_RBUTTONUP, WNDCLASSW,
 };
@@ -228,11 +229,21 @@ fn fill_tip(nid: &mut NOTIFYICONDATAW, text: &str) {
     }
 }
 
+/// The icon embedded by build.rs (resource id 1), or the stock icon if it is missing.
+unsafe fn app_icon() -> HICON {
+    let icon = LoadIconW(GetModuleHandleW(null()), 1usize as PCWSTR);
+    if icon.is_null() {
+        LoadIconW(null_mut(), IDI_APPLICATION)
+    } else {
+        icon
+    }
+}
+
 unsafe fn add_tray(hwnd: HWND) {
     let mut nid = tray_data(hwnd);
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+    nid.hIcon = app_icon();
     fill_tip(&mut nid, TIP);
     Shell_NotifyIconW(NIM_ADD, &nid);
 }
