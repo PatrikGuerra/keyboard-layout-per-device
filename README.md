@@ -1,6 +1,6 @@
 # Keyboard Layout Per Device
 
-[Português](README.pt-BR.md)
+[PortuguÃªs](README.pt-BR.md)
 
 A tiny Windows tray app that switches the keyboard layout depending on **which physical keyboard** you type on.
 
@@ -8,7 +8,7 @@ Example: your laptop keyboard is Portuguese (ABNT2) and the USB keyboard is US. 
 
 Windows cannot do this alone: it only remembers a layout per language or per window.
 
-- Single `.exe`, about 100 KB, no installer, no runtime, no admin rights, no network.
+- Single `.exe`, about 170 KB, about 1.5 MB of private memory, no installer, no runtime, no admin rights, no network.
 - Only the **identity** of the keyboard is read (Windows Raw Input). Keys you type are never read or stored.
 - Changes the layout of the focused window only. The Windows default language is not touched.
 - Does nothing inside a Remote Desktop (RDP) session, where the layout follows the remote client.

@@ -8,7 +8,7 @@ Exemplo: o teclado do notebook é ABNT2 e o teclado USB é inglês (US). Aperte 
 
 O Windows não faz isso sozinho: ele só lembra o layout por idioma ou por janela.
 
-- Um `.exe` de uns 100 KB, sem instalador, sem runtime, sem admin, sem rede.
+- Um `.exe` de uns 170 KB, uns 1,5 MB de memória privada, sem instalador, sem runtime, sem admin, sem rede.
 - Só lê a **identidade** do teclado (Raw Input do Windows). O que você digita nunca é lido nem guardado.
 - Troca só o layout da janela em foco. O idioma padrão do Windows não muda.
 - Não faz nada dentro de uma sessão de Área de Trabalho Remota (RDP). Lá o layout segue o cliente.
