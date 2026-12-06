@@ -1,6 +1,6 @@
 [package]
 name = "keyboard-layout-per-device"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Tiny Windows tray app that switches the keyboard layout per physical keyboard."
 license = "MIT"
