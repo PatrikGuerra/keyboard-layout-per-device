@@ -1,21 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 144" width="640" height="144" role="img" aria-label="Keyboard Layout Per Device">
 <g transform="translate(8 8) scale(0.5)">
-<defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#4338CA"/>
-    <stop offset="1" stop-color="#7C3AED"/>
-  </linearGradient>
-</defs>
-<rect width="256" height="256" rx="56" fill="url(#bg)"/>
-<rect x="34" y="112" width="92" height="92" rx="18" fill="#C7D2FE"/>
-<rect x="34" y="102" width="92" height="92" rx="18" fill="#FFFFFF"/>
-<rect x="45" y="111" width="70" height="64" rx="12" fill="#EEF2FF"/>
-<rect x="130" y="112" width="92" height="92" rx="18" fill="#FCD34D"/>
-<rect x="130" y="102" width="92" height="92" rx="18" fill="#FDE68A"/>
-<rect x="141" y="111" width="70" height="64" rx="12" fill="#FEF3C7"/>
-<g fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M82 52H170M154 38L170 52L154 66"/>
-  <path d="M174 78H86M102 64L86 78L102 92"/>
+<rect width="256" height="256" rx="56" fill="#4338CA"/>
+<g fill="none" stroke="#FFFFFF" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M44 92H212M168 48L212 92L168 136"/>
+  <path d="M212 164H44M88 120L44 164L88 208"/>
 </g></g>
 <text x="156" y="68" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="44" font-weight="700" fill="#111827">Keyboard Layout</text>
 <text x="156" y="112" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="34" font-weight="400" fill="#4B5563">Per Device</text>
