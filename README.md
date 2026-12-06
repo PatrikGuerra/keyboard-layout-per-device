@@ -1,58 +1,127 @@
-# Keyboard Layout Per Device
+<div align="center">
 
-[PortuguÃªs](README.pt-BR.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" alt="Keyboard Layout Per Device" width="480">
+</picture>
 
-A tiny Windows tray app that switches the keyboard layout depending on **which physical keyboard** you type on.
+**Each keyboard gets its own layout. Automatically.**
 
-Example: your laptop keyboard is Portuguese (ABNT2) and the USB keyboard is US. Press a key on the USB keyboard and the layout becomes US. Press a key on the laptop and it goes back to ABNT2.
+[![CI](https://github.com/PatrikGuerra/keyboard-layout-per-device/actions/workflows/ci.yml/badge.svg)](https://github.com/PatrikGuerra/keyboard-layout-per-device/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/PatrikGuerra/keyboard-layout-per-device?color=4338CA)](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-7C3AED.svg)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)
+![Made with Rust](https://img.shields.io/badge/made%20with-Rust-DEA584)
 
-Windows cannot do this alone: it only remembers a layout per language or per window.
+[Download](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest) · [Setup](#setup) · [Português](README.pt-BR.md)
 
-- Single `.exe`, about 170 KB, about 1.5 MB of private memory, no installer, no runtime, no admin rights, no network.
-- Only the **identity** of the keyboard is read (Windows Raw Input). Keys you type are never read or stored.
-- Changes the layout of the focused window only. The Windows default language is not touched.
-- Does nothing inside a Remote Desktop (RDP) session, where the layout follows the remote client.
+</div>
 
-## Install
+---
 
-1. Download `keyboard-layout-per-device.exe` from the [latest release](../../releases/latest) (or from a CI run's artifacts).
-2. Put it in a folder you can write to (for example `C:\Tools\KeyboardLayoutPerDevice`). `layouts.ini` is saved next to it.
-3. Run it. A tray icon appears. The exe is not code signed, so Windows SmartScreen may warn you.
+## The problem
 
-## Set up each keyboard
+You use more than one keyboard. The laptop is Portuguese (ABNT2), the USB one is US. Windows keeps a single layout per language or per window, so you switch by hand, every time. Remote Desktop (RDP) and reboots make it worse.
 
-You need every layout you want already installed in Windows (Settings > Time & language > Language & region).
+## The fix
 
-1. On the first keyboard, switch to the layout you want for it (for example with `Win+Space`).
+Keyboard Layout Per Device watches **which physical keyboard** sends a key and switches the layout of the focused window to the one you chose for that keyboard.
+
+| You press a key on | The layout becomes |
+|---|---|
+| Laptop keyboard | Portuguese (Brazil ABNT2) |
+| USB keyboard | English (US) |
+
+## Highlights
+
+| | |
+|---|---|
+| **Tiny** | One `.exe`, about 170 KB and 1.5 MB of memory |
+| **Zero setup cost** | No installer, no runtime, no admin rights |
+| **Private** | Reads only the keyboard's identity, never the keys. No network |
+| **Polite** | Changes the focused window only. The Windows default language stays as it is |
+| **RDP aware** | Does nothing inside a Remote Desktop session, where the layout follows the remote client |
+| **Any layout** | Works with two layouts of the same language, such as ABNT and ABNT2 |
+
+## Setup
+
+1. Download `keyboard-layout-per-device.exe` from the [latest release](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest).
+2. Put it in a folder you can write to, for example `C:\Tools\KeyboardLayoutPerDevice`. The `layouts.ini` file is saved next to it.
+3. Run it. A tray icon appears. The exe is not code signed, so SmartScreen may warn you.
+
+Every layout you want must already be installed in Windows (Settings > Time & language > Language & region).
+
+### Teach it your keyboards
+
+1. On the first keyboard, switch to the layout you want for it (for example `Win+Space`).
 2. Right-click the tray icon and choose **Learn next keyboard**.
-3. Press any key on that keyboard. The pair (keyboard, layout) is saved.
+3. Press any key on that keyboard.
 4. Repeat for the other keyboards.
 
-From then on the layout follows the keyboard you use. Right-click the tray icon for **Start with Windows**.
+Done. Right-click the tray icon and choose **Start with Windows** to keep it running after a reboot.
 
-### `layouts.ini`
+### Tray menu
+
+| Item | What it does |
+|---|---|
+| Learn next keyboard | Saves the current layout for the next keyboard you type on |
+| Open layouts.ini | Opens the settings file. Changes apply when you switch keyboard |
+| Start with Windows | Adds or removes the app from your user startup |
+| Exit | Closes the app |
+
+## Configuration
+
+`layouts.ini` has one line per keyboard: the device path, then the layout code (KLID, 8 hex digits).
 
 ```ini
-# keyboard device path = layout KLID (8 hex digits)
+# keyboard device path = layout KLID
 \\?\hid#vid_046d&pid_c31c#7&2a3f&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} = 00010416
 \\?\hid#vid_04d9&pid_0169#7&1c8d&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} = 00000409
 ```
 
-`00010416` is Portuguese (Brazil ABNT2) and `00000409` is US. Edits are picked up when you change keyboard. Run the exe with `--debug` to write `debug.log` next to it.
+| KLID | Layout |
+|---|---|
+| `00010416` | Portuguese (Brazil ABNT2) |
+| `00000416` | Portuguese (Brazil ABNT) |
+| `00000409` | English (US) |
+| `00020409` | English (US International) |
 
-## Limits
+The file is easy to copy to another PC, but device paths differ between machines. Use **Learn next keyboard** there.
 
-- The first key typed right after changing keyboard may still use the old layout. Windows delivers the key before the layout change is processed.
-- Some windows ignore layout change requests (some games, windows running as administrator when this app is not).
-- A keyboard that has no line in `layouts.ini` is left alone.
-- When you change the layout by hand, it stays until you start typing on another keyboard.
+Run the exe with `--debug` to write `debug.log` next to it. It lists each keyboard it sees and the layout it picked.
 
-## Build
+## How it works
+
+```
+key pressed
+  -> Windows sends WM_INPUT (Raw Input) with the keyboard's handle
+  -> the app resolves the keyboard's device path
+  -> looks up its layout in layouts.ini
+  -> if the focused window uses another layout,
+     it posts WM_INPUTLANGCHANGEREQUEST to that window
+```
+
+Design notes and phases: [PLAN.md](PLAN.md) (Portuguese).
+
+## Known limits
+
+- The first key typed right after changing keyboard may still use the old layout. Windows delivers the key before the change is processed.
+- Some windows ignore layout change requests: certain games, and windows running as administrator when this app is not.
+- A keyboard with no line in `layouts.ini` is left alone.
+- If you change the layout by hand, it stays until you type on another keyboard.
+
+## Build from source
 
 ```
 cargo build --release
 ```
 
-CI (GitHub Actions) runs `cargo fmt`, `clippy`, `cargo test` and builds the exe on Windows. Pushing a tag like `v0.1.0` publishes a release.
+The binary is `target/release/keyboard-layout-per-device.exe`. CI on GitHub Actions runs `cargo fmt`, `clippy` and `cargo test`, builds the exe on Windows and reports its size and memory. Pushing a tag like `v0.2.0` publishes a release.
 
-Design notes: [PLAN.md](PLAN.md) (Portuguese). License: [MIT](LICENSE).
+## Prior art
+
+Inspired by [RightKeyboard](https://github.com/gmcouto/RightKeyboard) and the [CodeProject article](http://www.codeproject.com/Articles/20994/Using-multiple-keyboards-with-different-layouts-on) it is based on. This project is a new implementation in Rust.
+
+## License
+
+[MIT](LICENSE) © 2026 Patrik Guerra

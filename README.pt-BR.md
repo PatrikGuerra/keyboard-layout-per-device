@@ -1,49 +1,112 @@
-# Keyboard Layout Per Device
+<div align="center">
 
-[English](README.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" alt="Keyboard Layout Per Device" width="480">
+</picture>
 
-Um programa pequeno de bandeja para Windows que troca o layout do teclado conforme **o teclado físico** em que você digita.
+**Cada teclado com o seu layout. Automaticamente.**
 
-Exemplo: o teclado do notebook é ABNT2 e o teclado USB é inglês (US). Aperte uma tecla no USB e o layout vira US. Aperte no notebook e volta para ABNT2.
+[![CI](https://github.com/PatrikGuerra/keyboard-layout-per-device/actions/workflows/ci.yml/badge.svg)](https://github.com/PatrikGuerra/keyboard-layout-per-device/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/PatrikGuerra/keyboard-layout-per-device?color=4338CA)](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-7C3AED.svg)](LICENSE)
+![Plataforma: Windows](https://img.shields.io/badge/plataforma-Windows-0078D4)
+![Feito em Rust](https://img.shields.io/badge/feito%20em-Rust-DEA584)
 
-O Windows não faz isso sozinho: ele só lembra o layout por idioma ou por janela.
+[Baixar](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest) · [Configurar](#configuração-inicial) · [English](README.md)
 
-- Um `.exe` de uns 170 KB, uns 1,5 MB de memória privada, sem instalador, sem runtime, sem admin, sem rede.
-- Só lê a **identidade** do teclado (Raw Input do Windows). O que você digita nunca é lido nem guardado.
-- Troca só o layout da janela em foco. O idioma padrão do Windows não muda.
-- Não faz nada dentro de uma sessão de Área de Trabalho Remota (RDP). Lá o layout segue o cliente.
+</div>
 
-## Instalar
+---
 
-1. Baixe `keyboard-layout-per-device.exe` na [última versão](../../releases/latest) (ou nos artefatos de uma execução do CI).
-2. Coloque em uma pasta onde você pode gravar (por exemplo `C:\Tools\KeyboardLayoutPerDevice`). O `layouts.ini` é salvo ao lado dele.
+## O problema
+
+Você usa mais de um teclado. O do notebook é português (ABNT2) e o USB é americano (US). O Windows guarda um layout só por idioma ou por janela, então você troca na mão, toda vez. A Área de Trabalho Remota (RDP) e os reinícios pioram isso.
+
+## A solução
+
+O Keyboard Layout Per Device observa **qual teclado físico** mandou a tecla e troca o layout da janela em foco para o que você escolheu para aquele teclado.
+
+| Você aperta uma tecla no | O layout vira |
+|---|---|
+| Teclado do notebook | Português (Brasil ABNT2) |
+| Teclado USB | Inglês (EUA) |
+
+## Destaques
+
+| | |
+|---|---|
+| **Minúsculo** | Um `.exe` de uns 170 KB e 1,5 MB de memória |
+| **Sem custo de instalação** | Sem instalador, sem runtime, sem admin |
+| **Privado** | Lê só a identidade do teclado, nunca as teclas. Sem rede |
+| **Discreto** | Troca só a janela em foco. O idioma padrão do Windows não muda |
+| **Entende o RDP** | Não faz nada dentro da Área de Trabalho Remota, onde o layout segue o cliente |
+| **Qualquer layout** | Funciona com dois layouts do mesmo idioma, como ABNT e ABNT2 |
+
+## Configuração inicial
+
+1. Baixe `keyboard-layout-per-device.exe` na [última versão](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest).
+2. Coloque em uma pasta onde você pode gravar, por exemplo `C:\Tools\KeyboardLayoutPerDevice`. O `layouts.ini` é salvo ao lado dele.
 3. Execute. Um ícone aparece na bandeja. O exe não é assinado, então o SmartScreen pode avisar.
-
-## Configurar cada teclado
 
 Todos os layouts que você quer usar já precisam estar instalados no Windows (Configurações > Hora e idioma > Idioma e região).
 
-1. No primeiro teclado, troque para o layout que você quer nele (por exemplo com `Win+Espaço`).
+### Ensine seus teclados
+
+1. No primeiro teclado, troque para o layout que você quer nele (por exemplo `Win+Espaço`).
 2. Clique com o botão direito no ícone da bandeja e escolha **Learn next keyboard**.
-3. Aperte qualquer tecla nesse teclado. O par (teclado, layout) é salvo.
+3. Aperte qualquer tecla nesse teclado.
 4. Repita para os outros teclados.
 
-Depois disso o layout segue o teclado que você usa. No menu da bandeja há também **Start with Windows**.
+Pronto. Clique com o botão direito no ícone e escolha **Start with Windows** para ele abrir depois de reiniciar.
 
-### `layouts.ini`
+### Menu da bandeja
+
+| Item | O que faz |
+|---|---|
+| Learn next keyboard | Guarda o layout atual para o próximo teclado em que você digitar |
+| Open layouts.ini | Abre o arquivo de configuração. As mudanças valem quando você troca de teclado |
+| Start with Windows | Liga ou desliga a inicialização com o seu usuário |
+| Exit | Fecha o programa |
+
+## Configuração
+
+O `layouts.ini` tem uma linha por teclado: o caminho do dispositivo e o código do layout (KLID, 8 dígitos hex).
 
 ```ini
-# caminho do teclado = KLID do layout (8 dígitos hex)
+# caminho do teclado = KLID do layout
 \\?\hid#vid_046d&pid_c31c#7&2a3f&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} = 00010416
 \\?\hid#vid_04d9&pid_0169#7&1c8d&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} = 00000409
 ```
 
-`00010416` é Português (Brasil ABNT2) e `00000409` é US. As edições valem quando você muda de teclado. Rode o exe com `--debug` para gravar o `debug.log` ao lado dele.
+| KLID | Layout |
+|---|---|
+| `00010416` | Português (Brasil ABNT2) |
+| `00000416` | Português (Brasil ABNT) |
+| `00000409` | Inglês (EUA) |
+| `00020409` | Inglês (EUA Internacional) |
 
-## Limites
+O arquivo é fácil de copiar para outro PC, mas os caminhos mudam de máquina para máquina. Lá, use **Learn next keyboard**.
+
+Rode o exe com `--debug` para gravar o `debug.log` ao lado dele. Ele lista cada teclado visto e o layout escolhido.
+
+## Como funciona
+
+```
+tecla apertada
+  -> o Windows manda WM_INPUT (Raw Input) com o ID do teclado
+  -> o programa descobre o caminho do dispositivo
+  -> procura o layout dele no layouts.ini
+  -> se a janela em foco usa outro layout,
+     envia WM_INPUTLANGCHANGEREQUEST para ela
+```
+
+Notas de projeto e fases: [PLAN.md](PLAN.md).
+
+## Limites conhecidos
 
 - A primeira tecla logo depois de mudar de teclado pode sair com o layout antigo. O Windows entrega a tecla antes de processar a troca.
-- Algumas janelas ignoram o pedido de troca (alguns jogos, janelas como administrador se este programa não estiver como administrador).
+- Algumas janelas ignoram o pedido de troca: certos jogos e janelas como administrador, se este programa não estiver como administrador.
 - Teclado sem linha no `layouts.ini` fica como está.
 - Se você troca o layout na mão, ele fica assim até você digitar em outro teclado.
 
@@ -53,6 +116,12 @@ Depois disso o layout segue o teclado que você usa. No menu da bandeja há tamb
 cargo build --release
 ```
 
-O CI (GitHub Actions) roda `cargo fmt`, `clippy`, `cargo test` e compila o exe no Windows. Enviar uma tag como `v0.1.0` publica uma versão.
+O binário fica em `target/release/keyboard-layout-per-device.exe`. O CI do GitHub Actions roda `cargo fmt`, `clippy` e `cargo test`, compila o exe no Windows e informa tamanho e memória. Enviar uma tag como `v0.2.0` publica uma versão.
 
-Notas de projeto: [PLAN.md](PLAN.md). Licença: [MIT](LICENSE).
+## Referências
+
+Inspirado no [RightKeyboard](https://github.com/gmcouto/RightKeyboard) e no [artigo do CodeProject](http://www.codeproject.com/Articles/20994/Using-multiple-keyboards-with-different-layouts-on) em que ele se baseia. Este projeto é uma nova implementação em Rust.
+
+## Licença
+
+[MIT](LICENSE) © 2026 Patrik Guerra
