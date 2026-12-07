@@ -34,14 +34,17 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
-    GetWindowThreadProcessId, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, MF_CHECKED,
+    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
+    GetSystemMetrics, GetWindowThreadProcessId, LoadIconW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, GUITHREADINFO, HICON,
+    IDI_APPLICATION, MF_CHECKED,
     MF_SEPARATOR, MF_STRING, MSG, SM_REMOTESESSION, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WM_APP,
     WM_COMMAND, WM_DESTROY, WM_INPUT, WM_INPUTLANGCHANGEREQUEST, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
+/// Test hook (`--test-hooks` only): wParam = fake keyboard id that "sent a key".
+const WM_TEST_KEY: u32 = WM_APP + 2;
 const ID_LEARN: usize = 1;
 const ID_CONFIG: usize = 2;
 const ID_STARTUP: usize = 3;
@@ -64,8 +67,8 @@ struct State {
     /// Device that sent the last key; layout is only touched when this changes.
     last_device: usize,
     learning: bool,
-    /// Window that had focus when the tray menu opened; its layout is what gets learned.
-    learn_target: usize,
+    /// `--test-hooks`: accept WM_TEST_KEY messages that play a fake keyboard.
+    test_hooks: bool,
     debug_log: Option<PathBuf>,
 }
 
@@ -122,6 +125,10 @@ unsafe fn device_name(device: *mut c_void) -> String {
     String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1)])
 }
 
+fn test_hooks_on() -> bool {
+    STATE.with(|c| c.borrow().as_ref().is_some_and(|s| s.test_hooks))
+}
+
 /// Posts a layout change to the focused window, only if it is not already using it.
 unsafe fn apply_layout(s: &mut State, klid: &str) {
     let hkl = *s
@@ -130,11 +137,24 @@ unsafe fn apply_layout(s: &mut State, klid: &str) {
         .or_insert_with(|| LoadKeyboardLayoutW(wide(klid).as_ptr(), 0) as usize);
     let fg = GetForegroundWindow();
     if hkl == 0 || fg.is_null() {
+        log(s, &format!("skip: hkl={hkl:#x} foreground={fg:?}"));
         return;
     }
     let thread = GetWindowThreadProcessId(fg, null_mut());
-    if GetKeyboardLayout(thread) as usize != hkl {
-        PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM);
+    // The keyboard focus can be a child window owned by another thread than the
+    // top-level one; the request must reach the window that has the focus.
+    let mut gui: GUITHREADINFO = zeroed();
+    gui.cbSize = size_of::<GUITHREADINFO>() as u32;
+    let focus = if GetGUIThreadInfo(thread, &mut gui) != 0 && !gui.hwndFocus.is_null() {
+        gui.hwndFocus
+    } else {
+        fg
+    };
+    let focus_thread = GetWindowThreadProcessId(focus, null_mut());
+    let current = GetKeyboardLayout(focus_thread) as usize;
+    log(s, &format!("current={current:#x} wanted={hkl:#x}"));
+    if current != hkl {
+        PostMessageW(focus, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM);
     }
 }
 
@@ -157,7 +177,9 @@ unsafe fn hkl_to_klid(hkl: HKL) -> Option<String> {
 unsafe fn learn(s: &mut State, name: &str) {
     s.learning = false;
     set_tip(s.hwnd as HWND, TIP);
-    let target = s.learn_target as HWND;
+    // The window the user is typing in right now: its layout is what the language
+    // indicator shows. The foreground window when the menu was opened is the taskbar.
+    let target = GetForegroundWindow();
     let thread = GetWindowThreadProcessId(target, null_mut());
     let klid = hkl_to_klid(GetKeyboardLayout(thread));
     log(s, &format!("learn {name} -> {klid:?}"));
@@ -183,7 +205,12 @@ unsafe fn on_input(lparam: LPARAM) {
     if r == u32::MAX {
         return;
     }
-    let device = header.hDevice as usize;
+    handle_key(header.hDevice as usize, false);
+}
+
+/// A key came from `device`. With `fake` (test hook only) the device path is made up
+/// instead of asked from Windows, so tests can play two keyboards without hardware.
+unsafe fn handle_key(device: usize, fake: bool) {
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(s) = guard.as_mut() else { return };
@@ -199,7 +226,13 @@ unsafe fn on_input(lparam: LPARAM) {
         let name = s
             .names
             .entry(device)
-            .or_insert_with(|| device_name(header.hDevice))
+            .or_insert_with(|| {
+                if fake {
+                    format!("fake-{device}")
+                } else {
+                    device_name(device as *mut c_void)
+                }
+            })
             .clone();
         if s.learning {
             learn(s, &name);
@@ -314,13 +347,7 @@ unsafe fn set_startup(on: bool) {
 unsafe fn show_menu(hwnd: HWND) {
     // Copy what we need out of STATE: the menu below runs a modal loop that can
     // deliver WM_INPUT, which borrows STATE again.
-    let learning = STATE.with(|c| {
-        let mut g = c.borrow_mut();
-        let s = g.as_mut()?;
-        s.learn_target = GetForegroundWindow() as usize;
-        Some(s.learning)
-    });
-    let learning = learning.unwrap_or(false);
+    let learning = STATE.with(|c| c.borrow().as_ref().is_some_and(|s| s.learning));
 
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
@@ -400,6 +427,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // Raw input must always reach DefWindowProc for cleanup.
             DefWindowProcW(hwnd, msg, wp, lp)
         }
+        WM_TEST_KEY if test_hooks_on() => {
+            handle_key(wp, true);
+            0
+        }
         WM_TRAY if lp as u32 == WM_RBUTTONUP => {
             show_menu(hwnd);
             0
@@ -424,6 +455,7 @@ fn main() {
         .unwrap_or_default();
     let cfg_path = dir.join("layouts.ini");
     let debug = std::env::args().any(|a| a == "--debug");
+    let test_hooks = std::env::args().any(|a| a == "--test-hooks");
 
     unsafe {
         let hinst = GetModuleHandleW(null());
@@ -466,7 +498,7 @@ fn main() {
                 hkls: HashMap::new(),
                 last_device: 0,
                 learning: false,
-                learn_target: 0,
+                test_hooks,
                 debug_log: debug.then(|| dir.join("debug.log")),
             });
         });
