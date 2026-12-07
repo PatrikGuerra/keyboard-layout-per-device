@@ -45,8 +45,8 @@ Keyboard Layout Per Device watches **which physical keyboard** sends a key and s
 
 ## Setup
 
-1. Download `keyboard-layout-per-device.exe` from the [latest release](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest).
-2. Put it in a folder you can write to, for example `C:\Tools\KeyboardLayoutPerDevice`. The `layouts.ini` file is saved next to it.
+1. Download `keyboard-layout-per-device-vX.Y.Z-x86_64-pc-windows-msvc.exe` from the [latest release](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest). A `.sha256` file next to it lets you check the download.
+2. Put it in a folder you can write to, for example `C:\Tools\KeyboardLayoutPerDevice`, and rename it to `keyboard-layout-per-device.exe`. A fixed name keeps **Start with Windows** working after updates. The `layouts.ini` file is saved next to it.
 3. Run it. A tray icon appears. The exe is not code signed, so SmartScreen may warn you.
 
 Every layout you want must already be installed in Windows (Settings > Time & language > Language & region).
