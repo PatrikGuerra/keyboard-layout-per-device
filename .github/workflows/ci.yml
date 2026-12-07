@@ -27,6 +27,9 @@ jobs:
           $p.Refresh()
           "private memory: {0:N0} KB, working set: {1:N0} KB" -f ($p.PrivateMemorySize64/1KB), ($p.WorkingSet64/1KB) | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           $p.Kill()
+      - name: End-to-end test with fake keyboards
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-fake-keyboards.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: keyboard-layout-per-device
