@@ -46,7 +46,7 @@ function Layout { [W]::GetKeyboardLayout($formThread) }
 
 $proc = Start-Process $exeCopy -ArgumentList "--test-hooks", "--debug" -PassThru
 $app = [IntPtr]::Zero
-for ($i = 0; $i -lt 50 -and $app -eq [IntPtr]::Zero; $i++) { Pump 100; $app = [W]::FindWindowW("KeyboardLayoutPerDevice", $null) }
+for ($i = 0; $i -lt 50 -and $app -eq [IntPtr]::Zero; $i++) { Pump 100; $app = [W]::FindWindowW("KeyboardLayoutPerDevice", [NullString]::Value) }
 if ($app -eq [IntPtr]::Zero) { throw "app window not found" }
 
 $fails = 0
