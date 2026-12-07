@@ -45,8 +45,8 @@ O Keyboard Layout Per Device observa **qual teclado físico** mandou a tecla e t
 
 ## Configuração inicial
 
-1. Baixe `keyboard-layout-per-device.exe` na [última versão](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest).
-2. Coloque em uma pasta onde você pode gravar, por exemplo `C:\Tools\KeyboardLayoutPerDevice`. O `layouts.ini` é salvo ao lado dele.
+1. Baixe `keyboard-layout-per-device-vX.Y.Z-x86_64-pc-windows-msvc.exe` na [última versão](https://github.com/PatrikGuerra/keyboard-layout-per-device/releases/latest). O arquivo `.sha256` ao lado serve para conferir o download.
+2. Coloque em uma pasta onde você pode gravar, por exemplo `C:\Tools\KeyboardLayoutPerDevice`, e renomeie para `keyboard-layout-per-device.exe`. Com o nome fixo, o **Start with Windows** continua funcionando depois de atualizar. O `layouts.ini` é salvo ao lado dele.
 3. Execute. Um ícone aparece na bandeja. O exe não é assinado, então o SmartScreen pode avisar.
 
 Todos os layouts que você quer usar já precisam estar instalados no Windows (Configurações > Hora e idioma > Idioma e região).

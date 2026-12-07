@@ -17,4 +17,12 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" target/release/keyboard-layout-per-device.exe --generate-notes
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $tag) { throw "tag $tag does not match Cargo.toml version $version" }
+          # Same pattern as ripgrep and other Rust tools: name-version-target.
+          $name = "keyboard-layout-per-device-$tag-x86_64-pc-windows-msvc.exe"
+          Copy-Item target/release/keyboard-layout-per-device.exe $name
+          (Get-FileHash $name -Algorithm SHA256).Hash.ToLower() + "  $name" | Set-Content -NoNewline -Encoding ascii "$name.sha256"
+          gh release create $tag $name "$name.sha256" --generate-notes
