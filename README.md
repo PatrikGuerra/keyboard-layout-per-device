@@ -106,9 +106,23 @@ Design notes and phases: [PLAN.md](PLAN.md) (Portuguese).
 ## Known limits
 
 - The first key typed right after changing keyboard may still use the old layout. Windows delivers the key before the change is processed.
-- Some windows ignore layout change requests: certain games, and windows running as administrator when this app is not.
-- A keyboard with no line in `layouts.ini` is left alone.
-- If you change the layout by hand, it stays until you type on another keyboard.
+- A keyboard with no line in `layouts.ini` is left alone. A layout that is in `layouts.ini` but not installed in Windows is skipped, with a one-time warning.
+- If you change the layout by hand, it stays until you type on another keyboard or switch window.
+- Only one copy runs per user. Opening it again shows an "Already running" notice.
+
+### Cases the app cannot fix
+
+| Case | What happens | What to do |
+|---|---|---|
+| A USB keyboard moved to another port | Many keyboards get a new device path | Learn it again on the new port |
+| A Bluetooth keyboard paired again | The device path may change | Learn it again |
+| Two keyboards on one wireless receiver | They may look like a single keyboard | Use one layout for both |
+| Keys sent by software (Synergy, Input Leap, Mouse Without Borders, AutoHotkey, on-screen keyboard) | No physical keyboard sends them, so nothing switches | Switch by hand |
+| Windows running as administrator | Windows blocks the request from a normal app | Run this app as administrator too |
+| Games, mostly in full screen | Many ignore layout requests | Switch before starting the game |
+| Start menu, search, Store apps, consoles and terminals | Not tested | Report what you see |
+| Antivirus | May flag an app that watches keyboards | The source is open and the app has no network code |
+| Remote Desktop (RDP) session | The app does nothing on purpose | The layout follows the RDP client |
 
 ## Build from source
 

@@ -5,46 +5,53 @@
 mod config;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::io::Write;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use config::{klid_from_simple_hkl, Config};
 use windows_sys::core::PCWSTR;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutNameW, LoadKeyboardLayoutW, HKL,
+    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, GetKeyboardLayoutNameW, HKL,
 };
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, RegisterRawInputDevices, HRAWINPUT, RAWINPUTDEVICE,
     RAWINPUTHEADER, RIDEV_INPUTSINK, RIDI_DEVICENAME, RID_HEADER,
 };
 use windows_sys::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
-    GetSystemMetrics, GetWindowThreadProcessId, LoadIconW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, GUITHREADINFO, HICON,
-    IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SM_REMOTESESSION, SW_SHOWNORMAL,
-    TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_INPUT, WM_INPUTLANGCHANGEREQUEST,
-    WM_RBUTTONUP, WNDCLASSW,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
+    GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, LoadIconW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu,
+    TranslateMessage, GUITHREADINFO, HICON, IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MSG, SM_REMOTESESSION, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY,
+    WM_INPUT, WM_INPUTLANGCHANGEREQUEST, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
 /// Test hook (`--test-hooks` only): wParam = fake keyboard id that "sent a key".
 const WM_TEST_KEY: u32 = WM_APP + 2;
+/// Sent by a second copy of the app to the running one before it exits.
+const WM_ALREADY_RUNNING: u32 = WM_APP + 3;
+/// Message id of "TaskbarCreated": Explorer restarted and every tray icon must be added again.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 // Win32 values, declared here to avoid extra windows-sys features.
 const WM_INPUT_DEVICE_CHANGE: u32 = 0x00FE;
 const WM_POWERBROADCAST: u32 = 0x0218;
@@ -56,6 +63,10 @@ const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 #[link(name = "wtsapi32")]
 extern "system" {
     fn WTSRegisterSessionNotification(hwnd: HWND, flags: u32) -> i32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(attrs: *const c_void, initial_owner: i32, name: PCWSTR) -> HANDLE;
 }
 const ID_LEARN: usize = 1;
 const ID_CONFIG: usize = 2;
@@ -74,8 +85,10 @@ struct State {
     cfg_mtime: Option<SystemTime>,
     /// Raw input device handle -> device path.
     names: HashMap<usize, String>,
-    /// KLID -> loaded keyboard layout handle (0 = not installed).
+    /// KLID -> installed keyboard layout handle (0 = not installed).
     hkls: HashMap<String, usize>,
+    /// KLIDs already reported as not installed, so the warning shows once.
+    warned: HashSet<String>,
     /// Device that sent the last key; layout is only touched when this changes.
     last_device: usize,
     /// Foreground window at the last key; a new window gets the layout checked again.
@@ -120,8 +133,13 @@ fn reload_if_changed(s: &mut State) {
 }
 
 fn save(s: &mut State) {
-    if std::fs::write(&s.cfg_path, s.cfg.render()).is_ok() {
-        s.cfg_mtime = mtime(&s.cfg_path);
+    match std::fs::write(&s.cfg_path, s.cfg.render()) {
+        Ok(()) => s.cfg_mtime = mtime(&s.cfg_path),
+        Err(e) => {
+            log(s, &format!("save failed: {e}"));
+            let text = format!("Could not save {}: {e}", s.cfg_path.display());
+            unsafe { notify(s.hwnd as HWND, "Keyboard not learned", &text) };
+        }
     }
 }
 
@@ -153,9 +171,23 @@ fn forget(devices: bool) {
             if devices {
                 s.names.clear();
             }
+            // The user may have installed or removed layouts meanwhile.
+            s.hkls.clear();
             log(s, &format!("forget (devices: {devices})"));
         }
     });
+}
+
+/// Handle of an installed layout with this KLID, or 0. Unlike LoadKeyboardLayout,
+/// this never adds a layout the user did not install to the language list.
+unsafe fn installed_hkl(klid: &str) -> usize {
+    let n = GetKeyboardLayoutList(0, null_mut());
+    let mut list: Vec<HKL> = vec![null_mut(); n.max(0) as usize];
+    let n = GetKeyboardLayoutList(n, list.as_mut_ptr());
+    list.truncate(n.max(0) as usize);
+    list.into_iter()
+        .find(|&h| hkl_to_klid(h).as_deref() == Some(klid))
+        .map_or(0, |h| h as usize)
 }
 
 /// Posts a layout change to the focused window, only if it is not already using it.
@@ -163,10 +195,18 @@ unsafe fn apply_layout(s: &mut State, klid: &str) {
     let hkl = *s
         .hkls
         .entry(klid.to_string())
-        .or_insert_with(|| LoadKeyboardLayoutW(wide(klid).as_ptr(), 0) as usize);
+        .or_insert_with(|| installed_hkl(klid));
+    if hkl == 0 {
+        log(s, &format!("layout {klid} is not installed"));
+        if s.warned.insert(klid.to_string()) {
+            let text = format!("Layout {klid} is in layouts.ini but not installed in Windows.");
+            notify(s.hwnd as HWND, "Layout not installed", &text);
+        }
+        return;
+    }
     let fg = GetForegroundWindow();
-    if hkl == 0 || fg.is_null() {
-        log(s, &format!("skip: hkl={hkl:#x} foreground={fg:?}"));
+    if fg.is_null() {
+        log(s, "skip: no foreground window");
         return;
     }
     let thread = GetWindowThreadProcessId(fg, null_mut());
@@ -322,6 +362,21 @@ unsafe fn set_tip(hwnd: HWND, text: &str) {
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
+/// Balloon notification from the tray icon. Not modal, safe while STATE is borrowed.
+unsafe fn notify(hwnd: HWND, title: &str, text: &str) {
+    let mut nid = tray_data(hwnd);
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_WARNING;
+    // Both buffers keep their last unit as the 0 that zeroed() put there.
+    for (dst, src) in nid.szInfoTitle.iter_mut().take(63).zip(title.encode_utf16()) {
+        *dst = src;
+    }
+    for (dst, src) in nid.szInfo.iter_mut().take(255).zip(text.encode_utf16()) {
+        *dst = src;
+    }
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 unsafe fn remove_tray(hwnd: HWND) {
     Shell_NotifyIconW(NIM_DELETE, &tray_data(hwnd));
 }
@@ -453,7 +508,20 @@ unsafe fn on_command(hwnd: HWND, id: usize) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let taskbar_created = TASKBAR_CREATED.load(Ordering::Relaxed);
+    if taskbar_created != 0 && msg == taskbar_created {
+        add_tray(hwnd);
+        return 0;
+    }
     match msg {
+        WM_ALREADY_RUNNING => {
+            notify(
+                hwnd,
+                "Already running",
+                "Keyboard Layout Per Device is already running in the tray.",
+            );
+            0
+        }
         WM_INPUT => {
             on_input(lp);
             // Raw input must always reach DefWindowProc for cleanup.
@@ -509,6 +577,29 @@ fn main() {
         let hinst = GetModuleHandleW(null());
         let class = wide("KeyboardLayoutPerDevice");
 
+        // One copy per user session. Tests use their own name so they can run next to
+        // an installed copy.
+        let mutex = if test_hooks {
+            "Local\\KeyboardLayoutPerDevice-test"
+        } else {
+            "Local\\KeyboardLayoutPerDevice"
+        };
+        // Kept open until the process ends; Windows closes it then.
+        let _mutex = CreateMutexW(null(), 0, wide(mutex).as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if !test_hooks {
+                let running = FindWindowW(class.as_ptr(), null());
+                if !running.is_null() {
+                    PostMessageW(running, WM_ALREADY_RUNNING, 0, 0);
+                }
+            }
+            return;
+        }
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+            Ordering::Relaxed,
+        );
+
         let mut wc: WNDCLASSW = zeroed();
         wc.lpfnWndProc = Some(wndproc);
         wc.hInstance = hinst;
@@ -544,6 +635,7 @@ fn main() {
                 cfg_path,
                 names: HashMap::new(),
                 hkls: HashMap::new(),
+                warned: HashSet::new(),
                 last_device: 0,
                 last_fg: 0,
                 learning: false,

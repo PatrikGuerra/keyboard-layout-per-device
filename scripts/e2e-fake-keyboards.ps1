@@ -18,10 +18,34 @@ public static class W {
   [DllImport("user32.dll")] public static extern IntPtr ActivateKeyboardLayout(IntPtr h, uint f);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string s);
+  [DllImport("user32.dll")] public static extern int GetKeyboardLayoutList(int n, IntPtr[] list);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  public struct NID {
+    public int cbSize; public IntPtr hWnd; public uint uID; public uint uFlags; public uint uCallbackMessage; public IntPtr hIcon;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string szTip;
+    public uint dwState; public uint dwStateMask;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string szInfo;
+    public uint uVersion;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string szInfoTitle;
+    public uint dwInfoFlags; public Guid guidItem; public IntPtr hBalloonIcon;
+  }
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern bool Shell_NotifyIconW(uint msg, ref NID data);
+  // Touches the app's tray icon (hwnd + id 1) with an empty tip change: true if the icon exists.
+  public static bool TrayIconExists(IntPtr app) {
+    var n = new NID(); n.cbSize = Marshal.SizeOf(typeof(NID)); n.hWnd = app; n.uID = 1; n.uFlags = 0;
+    return Shell_NotifyIconW(1, ref n);
+  }
+  public static bool DeleteTrayIcon(IntPtr app) {
+    var n = new NID(); n.cbSize = Marshal.SizeOf(typeof(NID)); n.hWnd = app; n.uID = 1;
+    return Shell_NotifyIconW(2, ref n);
+  }
 }
 "@
 
 $ABNT2 = "00010416"; $US = "00000409"
+# German: used as "in layouts.ini but not installed". Its handle is 0x04070407.
+$GERMAN = "00000407"; $hklGerman = [IntPtr]0x04070407
 $hklAbnt2 = [W]::LoadKeyboardLayoutW($ABNT2, 0)
 $hklUs = [W]::LoadKeyboardLayoutW($US, 0)
 if ($hklAbnt2 -eq [IntPtr]::Zero -or $hklUs -eq [IntPtr]::Zero) { throw "ABNT2 and US layouts must be installed" }
@@ -30,7 +54,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ("klpd-e2e-" + [guid]::NewGuid().To
 New-Item -ItemType Directory $work | Out-Null
 $exeCopy = Join-Path $work "keyboard-layout-per-device.exe"
 Copy-Item (Resolve-Path $Exe) $exeCopy
-[IO.File]::WriteAllText("$work\layouts.ini", "fake-1 = $ABNT2`nfake-2 = $US`n")
+[IO.File]::WriteAllText("$work\layouts.ini", "fake-1 = $ABNT2`nfake-2 = $US`nfake-5 = $GERMAN`n")
 
 $form = New-Object Windows.Forms.Form
 $form.Text = "klpd e2e"; $form.TopMost = $true
@@ -86,6 +110,41 @@ try {
   [W]::ActivateKeyboardLayout($hklUs, 0) | Out-Null; Pump
   [W]::PostMessageW($app, 0x0218, [IntPtr]0x12, [IntPtr]::Zero) | Out-Null; Pump
   Key 1; Check "after resume, keyboard 1 -> ABNT2 again" ((Layout) -eq $hklAbnt2)
+
+  # Layout in layouts.ini but not installed: no change and nothing added to the list.
+  function LayoutList { $n = [W]::GetKeyboardLayoutList(0, $null); $l = New-Object IntPtr[] $n; [W]::GetKeyboardLayoutList($n, $l) | Out-Null; $l }
+  if ((LayoutList) -contains $hklGerman) {
+    "SKIP not-installed layout: German is installed here"
+  } else {
+    $before = (LayoutList).Count
+    Key 5
+    Check "not installed layout keeps ABNT2" ((Layout) -eq $hklAbnt2)
+    Check "not installed layout is not added to the list" ((LayoutList).Count -eq $before -and -not ((LayoutList) -contains $hklGerman))
+  }
+
+  # Second copy: exits right away while the first one keeps running.
+  $second = Start-Process $exeCopy -ArgumentList "--test-hooks" -PassThru
+  $exited = $second.WaitForExit(5000)
+  if (-not $exited) { $second.Kill() }
+  Check "second copy exits" $exited
+  Check "first copy still running" (-not $proc.HasExited)
+
+  # Explorer restart: the shell sends "TaskbarCreated" and the icon must come back.
+  if ([W]::TrayIconExists($app)) {
+    [W]::DeleteTrayIcon($app) | Out-Null
+    Check "tray icon removed for the test" (-not [W]::TrayIconExists($app))
+    [W]::PostMessageW($app, [W]::RegisterWindowMessageW("TaskbarCreated"), [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Pump
+    Check "tray icon is back after TaskbarCreated" ([W]::TrayIconExists($app))
+  } else {
+    "SKIP tray icon: no shell tray on this machine"
+  }
+
+  # layouts.ini that cannot be written: learn must report it, not fail silently.
+  Set-ItemProperty "$work\layouts.ini" -Name IsReadOnly -Value $true
+  [W]::PostMessageW($app, 0x0111, [IntPtr]1, [IntPtr]::Zero) | Out-Null; Pump
+  Key 6
+  Set-ItemProperty "$work\layouts.ini" -Name IsReadOnly -Value $false
+  Check "read-only layouts.ini is reported" ((Get-Content "$work\debug.log" -Raw) -match "save failed")
 }
 finally {
   if (-not $proc.HasExited) { $proc.Kill() }
