@@ -106,9 +106,23 @@ Notas de projeto e fases: [PLAN.md](PLAN.md).
 ## Limites conhecidos
 
 - A primeira tecla logo depois de mudar de teclado pode sair com o layout antigo. O Windows entrega a tecla antes de processar a troca.
-- Algumas janelas ignoram o pedido de troca: certos jogos e janelas como administrador, se este programa não estiver como administrador.
-- Teclado sem linha no `layouts.ini` fica como está.
-- Se você troca o layout na mão, ele fica assim até você digitar em outro teclado.
+- Teclado sem linha no `layouts.ini` fica como está. Um layout que está no `layouts.ini` mas não está instalado no Windows é ignorado, com um aviso só uma vez.
+- Se você troca o layout na mão, ele fica assim até você digitar em outro teclado ou mudar de janela.
+- Só roda uma cópia por usuário. Abrir de novo mostra o aviso "Already running".
+
+### Casos que o programa não resolve
+
+| Caso | O que acontece | O que fazer |
+|---|---|---|
+| Teclado USB em outra porta | Muitos teclados ganham outro caminho | Ensine de novo na porta nova |
+| Teclado Bluetooth pareado de novo | O caminho pode mudar | Ensine de novo |
+| Dois teclados no mesmo receptor sem fio | Podem parecer um teclado só | Use um layout para os dois |
+| Teclas enviadas por programa (Synergy, Input Leap, Mouse Without Borders, AutoHotkey, teclado virtual) | Nenhum teclado físico manda a tecla, então nada troca | Troque na mão |
+| Janelas como administrador | O Windows bloqueia o pedido de um programa comum | Rode este programa como administrador também |
+| Jogos, principalmente em tela cheia | Muitos ignoram o pedido de troca | Troque antes de abrir o jogo |
+| Menu Iniciar, busca, apps da Store, consoles e terminais | Não testado | Conte o que acontece |
+| Antivírus | Pode desconfiar de um programa que observa teclados | O código é aberto e o programa não usa rede |
+| Sessão de Área de Trabalho Remota (RDP) | O programa não faz nada, de propósito | O layout segue o cliente do RDP |
 
 ## Compilar
 
