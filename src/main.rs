@@ -368,7 +368,12 @@ unsafe fn notify(hwnd: HWND, title: &str, text: &str) {
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = NIIF_WARNING;
     // Both buffers keep their last unit as the 0 that zeroed() put there.
-    for (dst, src) in nid.szInfoTitle.iter_mut().take(63).zip(title.encode_utf16()) {
+    for (dst, src) in nid
+        .szInfoTitle
+        .iter_mut()
+        .take(63)
+        .zip(title.encode_utf16())
+    {
         *dst = src;
     }
     for (dst, src) in nid.szInfo.iter_mut().take(255).zip(text.encode_utf16()) {
