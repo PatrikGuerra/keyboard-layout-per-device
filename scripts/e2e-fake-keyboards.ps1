@@ -73,6 +73,19 @@ try {
   Check "learn saves keyboard 4 = US" ($ini -match "(?m)^fake-4 = $US\s*$")
   Key 1; Check "after learn, keyboard 1 -> ABNT2" ((Layout) -eq $hklAbnt2)
   Key 4; Check "learned keyboard 4 -> US" ((Layout) -eq $hklUs)
+
+  # Unlock: Windows can leave another layout after the lock screen. Same keyboard,
+  # same window, so only the unlock notice (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK=8)
+  # can make the next key re-apply the layout.
+  Key 1; Check "before lock, keyboard 1 -> ABNT2" ((Layout) -eq $hklAbnt2)
+  [W]::ActivateKeyboardLayout($hklUs, 0) | Out-Null; Pump
+  [W]::PostMessageW($app, 0x02B1, [IntPtr]8, [IntPtr]::Zero) | Out-Null; Pump
+  Key 1; Check "after unlock, keyboard 1 -> ABNT2 again" ((Layout) -eq $hklAbnt2)
+
+  # Resume from sleep (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC=0x12).
+  [W]::ActivateKeyboardLayout($hklUs, 0) | Out-Null; Pump
+  [W]::PostMessageW($app, 0x0218, [IntPtr]0x12, [IntPtr]::Zero) | Out-Null; Pump
+  Key 1; Check "after resume, keyboard 1 -> ABNT2 again" ((Layout) -eq $hklAbnt2)
 }
 finally {
   if (-not $proc.HasExited) { $proc.Kill() }
