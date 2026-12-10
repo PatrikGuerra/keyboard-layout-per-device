@@ -45,6 +45,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const WM_TRAY: u32 = WM_APP + 1;
 /// Test hook (`--test-hooks` only): wParam = fake keyboard id that "sent a key".
 const WM_TEST_KEY: u32 = WM_APP + 2;
+// Win32 values, declared here to avoid extra windows-sys features.
+const WM_INPUT_DEVICE_CHANGE: u32 = 0x00FE;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+const RIDEV_DEVNOTIFY: u32 = 0x0000_2000;
+const NOTIFY_FOR_THIS_SESSION: u32 = 0;
+
+#[link(name = "wtsapi32")]
+extern "system" {
+    fn WTSRegisterSessionNotification(hwnd: HWND, flags: u32) -> i32;
+}
 const ID_LEARN: usize = 1;
 const ID_CONFIG: usize = 2;
 const ID_STARTUP: usize = 3;
@@ -66,6 +78,8 @@ struct State {
     hkls: HashMap<String, usize>,
     /// Device that sent the last key; layout is only touched when this changes.
     last_device: usize,
+    /// Foreground window at the last key; a new window gets the layout checked again.
+    last_fg: usize,
     learning: bool,
     /// `--test-hooks`: accept WM_TEST_KEY messages that play a fake keyboard.
     test_hooks: bool,
@@ -127,6 +141,21 @@ unsafe fn device_name(device: *mut c_void) -> String {
 
 fn test_hooks_on() -> bool {
     STATE.with(|c| c.borrow().as_ref().is_some_and(|s| s.test_hooks))
+}
+
+/// Makes the next key re-apply the layout. `devices`: also drop cached device paths,
+/// because Windows may reuse a handle for another keyboard after a device change.
+fn forget(devices: bool) {
+    STATE.with(|c| {
+        if let Some(s) = c.borrow_mut().as_mut() {
+            s.last_device = 0;
+            s.last_fg = 0;
+            if devices {
+                s.names.clear();
+            }
+            log(s, &format!("forget (devices: {devices})"));
+        }
+    });
 }
 
 /// Posts a layout change to the focused window, only if it is not already using it.
@@ -214,9 +243,12 @@ unsafe fn handle_key(device: usize, fake: bool) {
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(s) = guard.as_mut() else { return };
-        if !s.learning && device == s.last_device {
+        let fg = GetForegroundWindow() as usize;
+        // Same keyboard in the same window: nothing can have changed, skip.
+        if !s.learning && device == s.last_device && fg == s.last_fg {
             return;
         }
+        s.last_fg = fg;
         // In an RDP session the layout follows the remote client: never touch it.
         // Forget the last keyboard so the first key after the session re-applies the layout.
         if GetSystemMetrics(SM_REMOTESESSION) != 0 {
@@ -427,6 +459,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // Raw input must always reach DefWindowProc for cleanup.
             DefWindowProcW(hwnd, msg, wp, lp)
         }
+        // Lock/unlock, sleep/resume and keyboards plugged in or out can all leave the
+        // layout changed or the device handles reused: start fresh on the next key.
+        WM_WTSSESSION_CHANGE => {
+            forget(false);
+            0
+        }
+        WM_POWERBROADCAST => {
+            if wp == PBT_APMRESUMEAUTOMATIC {
+                forget(true);
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_INPUT_DEVICE_CHANGE => {
+            forget(true);
+            0
+        }
         WM_TEST_KEY if test_hooks_on() => {
             handle_key(wp, true);
             0
@@ -497,6 +545,7 @@ fn main() {
                 names: HashMap::new(),
                 hkls: HashMap::new(),
                 last_device: 0,
+                last_fg: 0,
                 learning: false,
                 test_hooks,
                 debug_log: debug.then(|| dir.join("debug.log")),
@@ -507,7 +556,7 @@ fn main() {
         let rid = RAWINPUTDEVICE {
             usUsagePage: 1,
             usUsage: 6,
-            dwFlags: RIDEV_INPUTSINK,
+            dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
             hwndTarget: hwnd,
         };
         if RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) == 0 {
@@ -515,6 +564,8 @@ fn main() {
             return;
         }
         add_tray(hwnd);
+        // Unlock (fingerprint, PIN, password) and logon arrive as WM_WTSSESSION_CHANGE.
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
