@@ -146,6 +146,15 @@ try {
   Set-ItemProperty "$work\layouts.ini" -Name IsReadOnly -Value $false
   Check "read-only layouts.ini is reported" ((Get-Content "$work\debug.log" -Raw) -match "save failed")
 
+  # Update check (ID_UPDATE = 5) uses the network. GitHub may rate-limit a shared CI address,
+  # so this only checks that the check runs to the end without hurting the app.
+  [W]::PostMessageW($app, 0x0111, [IntPtr]5, [IntPtr]::Zero) | Out-Null
+  $found = $false
+  for ($i = 0; $i -lt 100 -and -not $found; $i++) { Pump 150; $found = (Get-Content "$work\debug.log" -Raw) -match "update check:" }
+  Check "update check finishes" $found
+  Check "app still running after the update check" (-not $proc.HasExited)
+  Get-Content "$work\debug.log" | Select-String "update check:" | ForEach-Object { "INFO " + $_.Line }
+
   # Remote Desktop: the layout comes from the client computer (rdp:<name>), then rdp:*.
   $proc.Kill(); $proc.WaitForExit(); Pump 300
   function RdpCase($client, $ini, $start, $want, $label, [switch]$learn) {

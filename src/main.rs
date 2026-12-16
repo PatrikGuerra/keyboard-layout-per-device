@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod update;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +12,8 @@ use std::io::Write;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use config::{klid_from_simple_hkl, Config};
@@ -32,8 +34,8 @@ use windows_sys::Win32::UI::Input::{
     RAWINPUTHEADER, RIDEV_INPUTSINK, RIDI_DEVICENAME, RID_HEADER,
 };
 use windows_sys::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING,
-    NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO,
+    NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -50,6 +52,12 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_TEST_KEY: u32 = WM_APP + 2;
 /// Sent by a second copy of the app to the running one before it exits.
 const WM_ALREADY_RUNNING: u32 = WM_APP + 3;
+/// Posted by the update check thread when its result is ready.
+const WM_UPDATE_DONE: u32 = WM_APP + 4;
+/// The user clicked the balloon of a notification (legacy tray callback value).
+const NIN_BALLOONUSERCLICK: u32 = 0x0405;
+static CHECKING: AtomicBool = AtomicBool::new(false);
+static OUTCOME: Mutex<Option<update::Outcome>> = Mutex::new(None);
 /// Message id of "TaskbarCreated": Explorer restarted and every tray icon must be added again.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 // Win32 values, declared here to avoid extra windows-sys features.
@@ -83,6 +91,8 @@ const ID_LEARN: usize = 1;
 const ID_CONFIG: usize = 2;
 const ID_STARTUP: usize = 3;
 const ID_EXIT: usize = 4;
+const ID_UPDATE: usize = 5;
+const ID_DOWNLOAD: usize = 6;
 const TRAY_ID: u32 = 1;
 const TIP: &str = "Keyboard Layout Per Device";
 const TIP_LEARN: &str = "Switch the layout, then press a key on the keyboard to learn";
@@ -105,6 +115,8 @@ struct State {
     /// Foreground window at the last key; a new window gets the layout checked again.
     last_fg: usize,
     learning: bool,
+    /// Tag of a newer release found by "Check for updates".
+    update_tag: Option<String>,
     /// `--test-hooks`: accept WM_TEST_KEY messages that play a fake keyboard.
     test_hooks: bool,
     /// `--test-hooks --fake-rdp=NAME`: behave as a Remote Desktop session from client NAME.
@@ -404,11 +416,15 @@ unsafe fn set_tip(hwnd: HWND, text: &str) {
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-/// Balloon notification from the tray icon. Not modal, safe while STATE is borrowed.
+/// Warning balloon from the tray icon. Not modal, safe while STATE is borrowed.
 unsafe fn notify(hwnd: HWND, title: &str, text: &str) {
+    notify_with(hwnd, title, text, NIIF_WARNING);
+}
+
+unsafe fn notify_with(hwnd: HWND, title: &str, text: &str, icon: u32) {
     let mut nid = tray_data(hwnd);
     nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = NIIF_WARNING;
+    nid.dwInfoFlags = icon;
     // Both buffers keep their last unit as the 0 that zeroed() put there.
     for (dst, src) in nid
         .szInfoTitle
@@ -482,6 +498,7 @@ unsafe fn show_menu(hwnd: HWND) {
     // Copy what we need out of STATE: the menu below runs a modal loop that can
     // deliver WM_INPUT, which borrows STATE again.
     let learning = STATE.with(|c| c.borrow().as_ref().is_some_and(|s| s.learning));
+    let update_tag = STATE.with(|c| c.borrow().as_ref().and_then(|s| s.update_tag.clone()));
 
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
@@ -511,12 +528,93 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_STARTUP,
         wide("Start with Windows").as_ptr(),
     );
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        ID_UPDATE,
+        wide("Check for updates").as_ptr(),
+    );
+    if let Some(tag) = update_tag {
+        let label = wide(&format!("Download {tag}"));
+        AppendMenuW(menu, MF_STRING, ID_DOWNLOAD, label.as_ptr());
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_EXIT, wide("Exit").as_ptr());
     // Required so the menu closes when the user clicks elsewhere.
     SetForegroundWindow(hwnd);
     TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
     DestroyMenu(menu);
+}
+
+/// Starts the update check on a worker thread so the tray stays responsive.
+/// This is the only place the app uses the network, and only after a click.
+unsafe fn start_update_check(hwnd: HWND) {
+    if CHECKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    set_tip(hwnd, "Checking for updates...");
+    let hwnd = hwnd as usize;
+    std::thread::spawn(move || {
+        let outcome = update::check();
+        if let Ok(mut slot) = OUTCOME.lock() {
+            *slot = Some(outcome);
+        }
+        CHECKING.store(false, Ordering::SeqCst);
+        unsafe { PostMessageW(hwnd as HWND, WM_UPDATE_DONE, 0, 0) };
+    });
+}
+
+unsafe fn on_update_done(hwnd: HWND) {
+    set_tip(hwnd, TIP);
+    let Some(outcome) = OUTCOME.lock().ok().and_then(|mut slot| slot.take()) else {
+        return;
+    };
+    let current = update::CURRENT;
+    let (title, text, summary, newer) = match outcome {
+        update::Outcome::UpToDate(tag) => (
+            "No update",
+            format!("You have the latest version ({current})."),
+            format!("latest={tag} (up to date)"),
+            None,
+        ),
+        update::Outcome::Newer(tag) => (
+            "Update available",
+            format!("{tag} is available, you have {current}. Click here to open the download page."),
+            format!("latest={tag} (newer)"),
+            Some(tag),
+        ),
+        update::Outcome::Failed(e) => (
+            "Could not check for updates",
+            e.clone(),
+            format!("error: {e}"),
+            None,
+        ),
+    };
+    STATE.with(|c| {
+        if let Some(s) = c.borrow_mut().as_mut() {
+            if newer.is_some() {
+                s.update_tag = newer;
+            }
+            log(s, &format!("update check: current={current} {summary}"));
+        }
+    });
+    notify_with(hwnd, title, &text, NIIF_INFO);
+}
+
+/// Opens the release page of the newer version found by the last check.
+unsafe fn open_release_page() {
+    let Some(tag) = STATE.with(|c| c.borrow().as_ref().and_then(|s| s.update_tag.clone())) else {
+        return;
+    };
+    let url = wide(&format!("{}{tag}", update::RELEASE_PAGE));
+    ShellExecuteW(
+        null_mut(),
+        wide("open").as_ptr(),
+        url.as_ptr(),
+        null(),
+        null(),
+        SW_SHOWNORMAL,
+    );
 }
 
 unsafe fn on_command(hwnd: HWND, id: usize) {
@@ -547,6 +645,8 @@ unsafe fn on_command(hwnd: HWND, id: usize) {
             }
         }
         ID_STARTUP => set_startup(!startup_enabled()),
+        ID_UPDATE => start_update_check(hwnd),
+        ID_DOWNLOAD => open_release_page(),
         ID_EXIT => {
             DestroyWindow(hwnd);
         }
@@ -592,6 +692,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TEST_KEY if test_hooks_on() => {
             handle_key(wp, true);
+            0
+        }
+        WM_UPDATE_DONE => {
+            on_update_done(hwnd);
+            0
+        }
+        WM_TRAY if lp as u32 == NIN_BALLOONUSERCLICK => {
+            open_release_page();
             0
         }
         WM_TRAY if lp as u32 == WM_RBUTTONUP => {
@@ -689,6 +797,7 @@ fn main() {
                 last_device: 0,
                 last_fg: 0,
                 learning: false,
+                update_tag: None,
                 test_hooks,
                 fake_rdp,
                 debug_log: debug.then(|| dir.join("debug.log")),
