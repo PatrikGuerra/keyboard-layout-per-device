@@ -60,9 +60,20 @@ const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const RIDEV_DEVNOTIFY: u32 = 0x0000_2000;
 const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 
+const WTS_CURRENT_SESSION: u32 = 0xFFFF_FFFF;
+const WTS_CLIENT_NAME: i32 = 10;
+
 #[link(name = "wtsapi32")]
 extern "system" {
     fn WTSRegisterSessionNotification(hwnd: HWND, flags: u32) -> i32;
+    fn WTSQuerySessionInformationW(
+        server: HANDLE,
+        session: u32,
+        class: i32,
+        buffer: *mut *mut u16,
+        bytes: *mut u32,
+    ) -> i32;
+    fn WTSFreeMemory(memory: *mut c_void);
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -96,6 +107,8 @@ struct State {
     learning: bool,
     /// `--test-hooks`: accept WM_TEST_KEY messages that play a fake keyboard.
     test_hooks: bool,
+    /// `--test-hooks --fake-rdp=NAME`: behave as a Remote Desktop session from client NAME.
+    fake_rdp: Option<String>,
     debug_log: Option<PathBuf>,
 }
 
@@ -155,6 +168,28 @@ unsafe fn device_name(device: *mut c_void) -> String {
         return String::new();
     }
     String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1)])
+}
+
+/// Name of the computer that is connected to this Remote Desktop session.
+unsafe fn client_name() -> Option<String> {
+    let mut buf: *mut u16 = null_mut();
+    let mut bytes = 0u32;
+    if WTSQuerySessionInformationW(
+        null_mut(),
+        WTS_CURRENT_SESSION,
+        WTS_CLIENT_NAME,
+        &mut buf,
+        &mut bytes,
+    ) == 0
+        || buf.is_null()
+    {
+        return None;
+    }
+    let units = std::slice::from_raw_parts(buf, bytes as usize / 2);
+    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+    let name = String::from_utf16_lossy(&units[..end]);
+    WTSFreeMemory(buf.cast());
+    Some(name)
 }
 
 fn test_hooks_on() -> bool {
@@ -289,32 +324,39 @@ unsafe fn handle_key(device: usize, fake: bool) {
             return;
         }
         s.last_fg = fg;
-        // In an RDP session the layout follows the remote client: never touch it.
-        // Forget the last keyboard so the first key after the session re-applies the layout.
-        if GetSystemMetrics(SM_REMOTESESSION) != 0 {
-            s.last_device = 0;
-            return;
-        }
-        let name = s
-            .names
-            .entry(device)
-            .or_insert_with(|| {
-                if fake {
-                    format!("fake-{device}")
-                } else {
-                    device_name(device as *mut c_void)
-                }
-            })
-            .clone();
+        // In an RDP session Windows only shows one virtual keyboard, so the physical
+        // keyboard of the client is unknown. The layout is chosen per client computer
+        // instead: `rdp:<client name>`, or `rdp:*` for any client.
+        let remote = s.fake_rdp.is_some() || GetSystemMetrics(SM_REMOTESESSION) != 0;
+        let name = if remote {
+            let client = s.fake_rdp.clone().or_else(|| client_name());
+            format!("rdp:{}", client.unwrap_or_default().to_lowercase())
+        } else {
+            s.names
+                .entry(device)
+                .or_insert_with(|| {
+                    if fake {
+                        format!("fake-{device}")
+                    } else {
+                        device_name(device as *mut c_void)
+                    }
+                })
+                .clone()
+        };
         if s.learning {
             learn(s, &name);
             s.last_device = device;
             return;
         }
-        s.last_device = device;
         reload_if_changed(s);
-        let klid = s.cfg.get(&name).map(str::to_string);
+        let mut klid = s.cfg.get(&name).map(str::to_string);
+        if remote && klid.is_none() {
+            klid = s.cfg.get("rdp:*").map(str::to_string);
+        }
         log(s, &format!("device {name} -> {klid:?}"));
+        // Remote and no rule: forget the keyboard so the first key after the session
+        // re-applies the physical keyboard's layout.
+        s.last_device = if remote && klid.is_none() { 0 } else { device };
         if let Some(klid) = klid {
             apply_layout(s, &klid);
         }
@@ -577,6 +619,11 @@ fn main() {
     let cfg_path = dir.join("layouts.ini");
     let debug = std::env::args().any(|a| a == "--debug");
     let test_hooks = std::env::args().any(|a| a == "--test-hooks");
+    let fake_rdp = test_hooks
+        .then(|| {
+            std::env::args().find_map(|a| a.strip_prefix("--fake-rdp=").map(str::to_string))
+        })
+        .flatten();
 
     unsafe {
         let hinst = GetModuleHandleW(null());
@@ -645,6 +692,7 @@ fn main() {
                 last_fg: 0,
                 learning: false,
                 test_hooks,
+                fake_rdp,
                 debug_log: debug.then(|| dir.join("debug.log")),
             });
         });

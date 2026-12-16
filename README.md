@@ -90,6 +90,20 @@ The file is easy to copy to another PC, but device paths differ between machines
 
 Run the exe with `--debug` to write `debug.log` next to it. It lists each keyboard it sees and the layout it picked.
 
+### Remote Desktop (RDP)
+
+In a Remote Desktop session Windows shows a single virtual keyboard, so the physical keyboard of the client is not visible. The layout is chosen **per client computer** instead. A line starts with `rdp:` and the client computer name (lower case), or `rdp:*` for any client:
+
+```ini
+rdp:laptop-a = 00000409
+rdp:* = 00010416
+```
+
+- Connect with RDP, then use **Learn next keyboard** and press a key. The line `rdp:<client name>` is saved with the layout you have at that moment.
+- With no matching line, the app does nothing in the RDP session and the layout follows the client, as Windows does by default.
+- Keys typed at the physical keyboard of this PC keep using the device lines.
+- This was tested with a simulated client name, not with a real RDP connection.
+
 ## How it works
 
 ```
@@ -122,7 +136,7 @@ Design notes and phases: [PLAN.md](PLAN.md) (Portuguese).
 | Games, mostly in full screen | Many ignore layout requests | Switch before starting the game |
 | Start menu, search, Store apps, consoles and terminals | Not tested | Report what you see |
 | Antivirus | May flag an app that watches keyboards | The source is open and the app has no network code |
-| Remote Desktop (RDP) session | The app does nothing on purpose | The layout follows the RDP client |
+| Two keyboards on the same RDP client computer | Windows shows one virtual keyboard in a Remote Desktop session, so they get the same layout | Use one layout per client computer |
 
 ## Build from source
 
