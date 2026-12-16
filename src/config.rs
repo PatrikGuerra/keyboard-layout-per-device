@@ -88,6 +88,14 @@ mod tests {
     }
 
     #[test]
+    fn rdp_keys_work_like_device_keys() {
+        let cfg = Config::parse("rdp:Laptop-A = 00000409\nrdp:* = 00010416\n");
+        assert_eq!(cfg.get("rdp:laptop-a"), Some("00000409"));
+        assert_eq!(cfg.get("rdp:*"), Some("00010416"));
+        assert_eq!(cfg.get("rdp:other"), None);
+    }
+
+    #[test]
     fn rejects_bad_klid() {
         let mut cfg = Config::default();
         assert!(!cfg.set(DEV, "ABNT2"));

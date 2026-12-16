@@ -145,6 +145,25 @@ try {
   Key 6
   Set-ItemProperty "$work\layouts.ini" -Name IsReadOnly -Value $false
   Check "read-only layouts.ini is reported" ((Get-Content "$work\debug.log" -Raw) -match "save failed")
+
+  # Remote Desktop: the layout comes from the client computer (rdp:<name>), then rdp:*.
+  $proc.Kill(); $proc.WaitForExit(); Pump 300
+  function RdpCase($client, $ini, $start, $want, $label, [switch]$learn) {
+    [IO.File]::WriteAllText("$work\layouts.ini", $ini)
+    $p = Start-Process $exeCopy -ArgumentList "--test-hooks", "--fake-rdp=$client" -PassThru
+    $script:app = [IntPtr]::Zero
+    for ($i = 0; $i -lt 50 -and $script:app -eq [IntPtr]::Zero; $i++) { Pump 100; $script:app = [W]::FindWindowW("KeyboardLayoutPerDevice", [NullString]::Value) }
+    [W]::ActivateKeyboardLayout($start, 0) | Out-Null; Pump
+    if ($learn) { [W]::PostMessageW($script:app, 0x0111, [IntPtr]1, [IntPtr]::Zero) | Out-Null; Pump }
+    Key 1
+    Check $label ((Layout) -eq $want)
+    $p.Kill(); $p.WaitForExit(); Pump 300
+  }
+  RdpCase "Laptop-A" "fake-1 = $ABNT2`nrdp:laptop-a = $US`n" $hklAbnt2 $hklUs "rdp client rule beats the device rule"
+  RdpCase "Other" "rdp:laptop-a = $US`nrdp:* = $ABNT2`n" $hklUs $hklAbnt2 "rdp:* is used for an unknown client"
+  RdpCase "Other" "rdp:laptop-a = $US`n" $hklAbnt2 $hklAbnt2 "no rdp rule leaves the layout alone"
+  RdpCase "Laptop-A" "" $hklUs $hklUs "learn in rdp saves rdp:<client>" -learn
+  Check "learn wrote rdp:laptop-a" ((Get-Content "$work\layouts.ini" -Raw) -match "(?m)^rdp:laptop-a = $US\s*$")
 }
 finally {
   if (-not $proc.HasExited) { $proc.Kill() }

@@ -90,6 +90,20 @@ O arquivo é fácil de copiar para outro PC, mas os caminhos mudam de máquina p
 
 Rode o exe com `--debug` para gravar o `debug.log` ao lado dele. Ele lista cada teclado visto e o layout escolhido.
 
+### Área de Trabalho Remota (RDP)
+
+Numa sessão RDP o Windows mostra um teclado virtual só, então o teclado físico do cliente não aparece. O layout é escolhido **por computador cliente**. A linha começa com `rdp:` e o nome do computador cliente (em minúsculas), ou `rdp:*` para qualquer cliente:
+
+```ini
+rdp:laptop-a = 00000409
+rdp:* = 00010416
+```
+
+- Conecte pelo RDP, use **Learn next keyboard** e aperte uma tecla. A linha `rdp:<nome do cliente>` é salva com o layout que você tem na hora.
+- Sem linha que combine, o programa não faz nada no RDP e o layout segue o cliente, como o Windows faz por padrão.
+- As teclas do teclado físico deste PC continuam usando as linhas de dispositivo.
+- Foi testado com um nome de cliente simulado, não com uma conexão RDP de verdade.
+
 ## Como funciona
 
 ```
@@ -122,7 +136,7 @@ Notas de projeto e fases: [PLAN.md](PLAN.md).
 | Jogos, principalmente em tela cheia | Muitos ignoram o pedido de troca | Troque antes de abrir o jogo |
 | Menu Iniciar, busca, apps da Store, consoles e terminais | Não testado | Conte o que acontece |
 | Antivírus | Pode desconfiar de um programa que observa teclados | O código é aberto e o programa não usa rede |
-| Sessão de Área de Trabalho Remota (RDP) | O programa não faz nada, de propósito | O layout segue o cliente do RDP |
+| Dois teclados no mesmo computador cliente do RDP | O Windows mostra um teclado virtual só na sessão remota, então os dois ficam com o mesmo layout | Use um layout por computador cliente |
 
 ## Compilar
 
