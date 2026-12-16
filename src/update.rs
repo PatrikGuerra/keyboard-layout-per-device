@@ -6,8 +6,8 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use windows_sys::core::PCWSTR;
-use windows_sys::Win32::Foundation::HMODULE;
-use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 use crate::wide;
 
