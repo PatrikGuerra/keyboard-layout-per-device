@@ -620,9 +620,7 @@ fn main() {
     let debug = std::env::args().any(|a| a == "--debug");
     let test_hooks = std::env::args().any(|a| a == "--test-hooks");
     let fake_rdp = test_hooks
-        .then(|| {
-            std::env::args().find_map(|a| a.strip_prefix("--fake-rdp=").map(str::to_string))
-        })
+        .then(|| std::env::args().find_map(|a| a.strip_prefix("--fake-rdp=").map(str::to_string)))
         .flatten();
 
     unsafe {
