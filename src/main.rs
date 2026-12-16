@@ -579,7 +579,9 @@ unsafe fn on_update_done(hwnd: HWND) {
         ),
         update::Outcome::Newer(tag) => (
             "Update available",
-            format!("{tag} is available, you have {current}. Click here to open the download page."),
+            format!(
+                "{tag} is available, you have {current}. Click here to open the download page."
+            ),
             format!("latest={tag} (newer)"),
             Some(tag),
         ),

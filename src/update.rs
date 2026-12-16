@@ -53,7 +53,10 @@ fn parts(v: &str) -> Vec<u64> {
 pub fn is_newer(current: &str, latest: &str) -> bool {
     let (a, b) = (parts(current), parts(latest));
     for i in 0..a.len().max(b.len()) {
-        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        let (x, y) = (
+            a.get(i).copied().unwrap_or(0),
+            b.get(i).copied().unwrap_or(0),
+        );
         if x != y {
             return y > x;
         }
@@ -194,7 +197,14 @@ unsafe fn fetch(lib: HMODULE) -> Result<String, String> {
     let mut chunk = [0u8; 4096];
     loop {
         let mut got = 0u32;
-        if read(req.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut got) == 0 || got == 0 {
+        if read(
+            req.0,
+            chunk.as_mut_ptr().cast(),
+            chunk.len() as u32,
+            &mut got,
+        ) == 0
+            || got == 0
+        {
             break;
         }
         body.extend_from_slice(&chunk[..got as usize]);
@@ -213,7 +223,10 @@ mod tests {
     fn reads_tag_from_release_json() {
         let json = r#"{"url":"x","tag_name":"v0.3.0","name":"v0.3.0","assets":[]}"#;
         assert_eq!(parse_tag(json).as_deref(), Some("v0.3.0"));
-        assert_eq!(parse_tag(r#"{"tag_name" : "v1.2.3-rc1"}"#).as_deref(), Some("v1.2.3-rc1"));
+        assert_eq!(
+            parse_tag(r#"{"tag_name" : "v1.2.3-rc1"}"#).as_deref(),
+            Some("v1.2.3-rc1")
+        );
     }
 
     #[test]
