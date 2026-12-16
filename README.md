@@ -38,7 +38,7 @@ Keyboard Layout Per Device watches **which physical keyboard** sends a key and s
 |---|---|
 | **Tiny** | One `.exe`, about 170 KB and 1.5 MB of memory |
 | **Zero setup cost** | No installer, no runtime, no admin rights |
-| **Private** | Reads only the keyboard's identity, never the keys. No network |
+| **Private** | Reads only the keyboard's identity, never the keys. No network, except when you click **Check for updates** |
 | **Polite** | Changes the focused window only. The Windows default language stays as it is |
 | **RDP aware** | Does nothing inside a Remote Desktop session, where the layout follows the remote client |
 | **Any layout** | Works with two layouts of the same language, such as ABNT and ABNT2 |
@@ -67,6 +67,7 @@ Done. Right-click the tray icon and choose **Start with Windows** to keep it run
 | Learn next keyboard | Saves the current layout for the next keyboard you type on |
 | Open layouts.ini | Opens the settings file. Changes apply when you switch keyboard |
 | Start with Windows | Adds or removes the app from your user startup |
+| Check for updates | Asks GitHub for the latest release, only when you click. A balloon says if you are up to date. If a newer version exists, click the balloon or **Download vX.Y.Z** in this menu to open the release page |
 | Exit | Closes the app |
 
 ## Configuration
@@ -135,7 +136,7 @@ Design notes and phases: [PLAN.md](PLAN.md) (Portuguese).
 | Windows running as administrator | Windows blocks the request from a normal app | Run this app as administrator too |
 | Games, mostly in full screen | Many ignore layout requests | Switch before starting the game |
 | Start menu, search, Store apps, consoles and terminals | Not tested | Report what you see |
-| Antivirus | May flag an app that watches keyboards | The source is open and the app has no network code |
+| Antivirus | May flag an app that watches keyboards | The source is open. The only network call is the update check you click, to `api.github.com`, and it sends no data about you |
 | Two keyboards on the same RDP client computer | Windows shows one virtual keyboard in a Remote Desktop session, so they get the same layout | Use one layout per client computer |
 
 ## Build from source

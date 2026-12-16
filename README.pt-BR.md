@@ -38,7 +38,7 @@ O Keyboard Layout Per Device observa **qual teclado físico** mandou a tecla e t
 |---|---|
 | **Minúsculo** | Um `.exe` de uns 170 KB e 1,5 MB de memória |
 | **Sem custo de instalação** | Sem instalador, sem runtime, sem admin |
-| **Privado** | Lê só a identidade do teclado, nunca as teclas. Sem rede |
+| **Privado** | Lê só a identidade do teclado, nunca as teclas. Sem rede, a não ser quando você clica em **Check for updates** |
 | **Discreto** | Troca só a janela em foco. O idioma padrão do Windows não muda |
 | **Entende o RDP** | Não faz nada dentro da Área de Trabalho Remota, onde o layout segue o cliente |
 | **Qualquer layout** | Funciona com dois layouts do mesmo idioma, como ABNT e ABNT2 |
@@ -67,6 +67,7 @@ Pronto. Clique com o botão direito no ícone e escolha **Start with Windows** p
 | Learn next keyboard | Guarda o layout atual para o próximo teclado em que você digitar |
 | Open layouts.ini | Abre o arquivo de configuração. As mudanças valem quando você troca de teclado |
 | Start with Windows | Liga ou desliga a inicialização com o seu usuário |
+| Check for updates | Pergunta ao GitHub qual é a última versão, só quando você clica. Um balão diz se você está em dia. Se houver versão nova, clique no balão ou em **Download vX.Y.Z** neste menu para abrir a página da versão |
 | Exit | Fecha o programa |
 
 ## Configuração
@@ -135,7 +136,7 @@ Notas de projeto e fases: [PLAN.md](PLAN.md).
 | Janelas como administrador | O Windows bloqueia o pedido de um programa comum | Rode este programa como administrador também |
 | Jogos, principalmente em tela cheia | Muitos ignoram o pedido de troca | Troque antes de abrir o jogo |
 | Menu Iniciar, busca, apps da Store, consoles e terminais | Não testado | Conte o que acontece |
-| Antivírus | Pode desconfiar de um programa que observa teclados | O código é aberto e o programa não usa rede |
+| Antivírus | Pode desconfiar de um programa que observa teclados | O código é aberto. A única chamada de rede é a verificação de atualização que você clica, para `api.github.com`, e ela não envia dados sobre você |
 | Dois teclados no mesmo computador cliente do RDP | O Windows mostra um teclado virtual só na sessão remota, então os dois ficam com o mesmo layout | Use um layout por computador cliente |
 
 ## Compilar
