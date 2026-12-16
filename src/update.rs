@@ -1,12 +1,18 @@
 //! "Check for updates": asks GitHub for the latest release, only when the user clicks.
-//! `winhttp.dll` is loaded on demand and unloaded afterwards, so the check costs no
-//! memory while the app is idle.
+//!
+//! The request runs in a short-lived child process (`--check-update`, this same exe).
+//! WinHTTP cannot be unloaded cleanly (measured: `winhttp.dll` stays loaded and the
+//! process keeps about 1 MB more), so the tray process never loads it: the child does,
+//! and Windows takes all its memory back when the child exits.
 
 use std::ffi::c_void;
+use std::io::Write;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
 use std::ptr::{null, null_mut};
 
 use windows_sys::core::PCWSTR;
-use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 use crate::wide;
@@ -31,12 +37,15 @@ pub fn parse_tag(json: &str) -> Option<String> {
     let rest = rest.trim_start().strip_prefix(':')?.trim_start();
     let rest = rest.strip_prefix('"')?;
     let tag = &rest[..rest.find('"')?];
-    let ok = !tag.is_empty()
+    valid_tag(tag).then(|| tag.to_string())
+}
+
+fn valid_tag(tag: &str) -> bool {
+    !tag.is_empty()
         && tag.len() <= 32
         && tag
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-    ok.then(|| tag.to_string())
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
 fn parts(v: &str) -> Vec<u64> {
@@ -64,12 +73,42 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
     false
 }
 
-/// Runs the whole check. Blocks, so call it from a worker thread.
+/// Entry point of the child process (`--check-update`): prints `tag <tag>` or
+/// `error <text>` and exits.
+pub fn run_child() {
+    let line = match unsafe { fetch_latest_tag() } {
+        Ok(tag) => format!("tag {tag}"),
+        Err(e) => format!("error {e}"),
+    };
+    let _ = std::io::stdout().write_all(line.as_bytes());
+}
+
+/// Runs the whole check in a child process. Blocks, so call it from a worker thread.
 pub fn check() -> Outcome {
-    match unsafe { fetch_latest_tag() } {
-        Ok(tag) if is_newer(CURRENT, &tag) => Outcome::Newer(tag),
-        Ok(tag) => Outcome::UpToDate(tag),
-        Err(e) => Outcome::Failed(e),
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::env::current_exe().ok().and_then(|exe| {
+        Command::new(exe)
+            .arg("--check-update")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()
+    });
+    let Some(output) = output else {
+        return Outcome::Failed("could not start the update check".into());
+    };
+    outcome_from(&String::from_utf8_lossy(&output.stdout), CURRENT)
+}
+
+/// Reads the child's one line of output.
+fn outcome_from(text: &str, current: &str) -> Outcome {
+    match text.trim().split_once(' ') {
+        // The tag ends up in a URL: check it again here instead of trusting the child.
+        Some(("tag", tag)) if valid_tag(tag) && is_newer(current, tag) => {
+            Outcome::Newer(tag.to_string())
+        }
+        Some(("tag", tag)) if valid_tag(tag) => Outcome::UpToDate(tag.to_string()),
+        Some(("error", e)) => Outcome::Failed(e.chars().take(200).collect()),
+        _ => Outcome::Failed("the update check did not answer".into()),
     }
 }
 
@@ -100,9 +139,8 @@ unsafe fn fetch_latest_tag() -> Result<String, String> {
     if lib.is_null() {
         return Err("winhttp.dll is not available".into());
     }
-    let result = fetch(lib);
-    FreeLibrary(lib);
-    result
+    // Not freed: this only runs in the child process, which exits right after.
+    fetch(lib)
 }
 
 unsafe fn fetch(lib: HMODULE) -> Result<String, String> {
@@ -235,6 +273,15 @@ mod tests {
         assert_eq!(parse_tag(r#"{"tag_name":""}"#), None);
         assert_eq!(parse_tag(r#"{"tag_name":"v1 & calc"}"#), None);
         assert_eq!(parse_tag(r#"{"tag_name":"../../x"}"#), None);
+    }
+
+    #[test]
+    fn reads_child_output() {
+        assert!(matches!(outcome_from("tag v0.5.0", "0.4.0"), Outcome::Newer(t) if t == "v0.5.0"));
+        assert!(matches!(outcome_from("tag v0.4.0", "0.4.0"), Outcome::UpToDate(_)));
+        assert!(matches!(outcome_from("error GitHub answered 403", "0.4.0"), Outcome::Failed(_)));
+        assert!(matches!(outcome_from("tag v1 & calc", "0.4.0"), Outcome::Failed(_)));
+        assert!(matches!(outcome_from("", "0.4.0"), Outcome::Failed(_)));
     }
 
     #[test]

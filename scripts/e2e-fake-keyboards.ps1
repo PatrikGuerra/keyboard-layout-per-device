@@ -148,11 +148,18 @@ try {
 
   # Update check (ID_UPDATE = 5) uses the network. GitHub may rate-limit a shared CI address,
   # so this only checks that the check runs to the end without hurting the app.
+  $proc.Refresh(); $memBefore = $proc.PrivateMemorySize64
   [W]::PostMessageW($app, 0x0111, [IntPtr]5, [IntPtr]::Zero) | Out-Null
   $found = $false
   for ($i = 0; $i -lt 100 -and -not $found; $i++) { Pump 150; $found = (Get-Content "$work\debug.log" -Raw) -match "update check:" }
   Check "update check finishes" $found
   Check "app still running after the update check" (-not $proc.HasExited)
+  # The network library must not stay in the tray process (it was +1 MB when it did).
+  Pump 1000; $proc.Refresh()
+  $grow = [int](($proc.PrivateMemorySize64 - $memBefore) / 1KB)
+  "INFO private memory change after the update check: $grow KB"
+  Check "no memory kept after the update check" ($grow -lt 300)
+  Check "winhttp.dll not loaded in the tray process" (-not ($proc.Modules | Where-Object { $_.ModuleName -ieq "winhttp.dll" }))
   Get-Content "$work\debug.log" | Select-String "update check:" | ForEach-Object { "INFO " + $_.Line }
 
   # Remote Desktop: the layout comes from the client computer (rdp:<name>), then rdp:*.

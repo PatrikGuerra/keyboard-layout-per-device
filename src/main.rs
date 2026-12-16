@@ -547,7 +547,7 @@ unsafe fn show_menu(hwnd: HWND) {
 }
 
 /// Starts the update check on a worker thread so the tray stays responsive.
-/// This is the only place the app uses the network, and only after a click.
+/// The request itself runs in a child process (see update.rs), and only after a click.
 unsafe fn start_update_check(hwnd: HWND) {
     if CHECKING.swap(true, Ordering::SeqCst) {
         return;
@@ -722,6 +722,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 fn main() {
+    // Child process of "Check for updates": does the network request and exits.
+    if std::env::args().any(|a| a == "--check-update") {
+        update::run_child();
+        return;
+    }
     let dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
