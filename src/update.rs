@@ -278,9 +278,18 @@ mod tests {
     #[test]
     fn reads_child_output() {
         assert!(matches!(outcome_from("tag v0.5.0", "0.4.0"), Outcome::Newer(t) if t == "v0.5.0"));
-        assert!(matches!(outcome_from("tag v0.4.0", "0.4.0"), Outcome::UpToDate(_)));
-        assert!(matches!(outcome_from("error GitHub answered 403", "0.4.0"), Outcome::Failed(_)));
-        assert!(matches!(outcome_from("tag v1 & calc", "0.4.0"), Outcome::Failed(_)));
+        assert!(matches!(
+            outcome_from("tag v0.4.0", "0.4.0"),
+            Outcome::UpToDate(_)
+        ));
+        assert!(matches!(
+            outcome_from("error GitHub answered 403", "0.4.0"),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            outcome_from("tag v1 & calc", "0.4.0"),
+            Outcome::Failed(_)
+        ));
         assert!(matches!(outcome_from("", "0.4.0"), Outcome::Failed(_)));
     }
 
